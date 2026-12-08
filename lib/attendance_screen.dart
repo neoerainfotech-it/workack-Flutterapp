@@ -1830,14 +1830,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final balancePct =
         expectedSeconds > 0 ? (balanceSeconds / expectedSeconds).clamp(0.0, 1.0) : 0.0;
 
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 1.55,
-      children: [
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 600 ? 4 : 2;
+        return GridView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+            mainAxisExtent: 108,
+          ),
+          children: [
         _MetricCard(
           label: 'WORKED TODAY',
           labelColor: _WorkackColors.mutedSlate,
@@ -1889,6 +1894,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           progress: balancePct,
         ),
       ],
+        );
+      },
     );
   }
 
@@ -2015,9 +2022,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             itemCount: cells.length,
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 7,
-              crossAxisSpacing: 6,
-              mainAxisSpacing: 6,
-              childAspectRatio: 0.92,
+              crossAxisSpacing: 5,
+              mainAxisSpacing: 5,
+              mainAxisExtent: 46,
             ),
             itemBuilder: (context, index) {
               final cell = cells[index];

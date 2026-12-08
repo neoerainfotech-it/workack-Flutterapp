@@ -825,32 +825,33 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: _openApplyLeaveModal,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: Text(
-                    'Apply Leave',
-                    style: GoogleFonts.inter(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _LeaveColors.primaryTeal,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    elevation: 0,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 340;
+              final applyBtn = ElevatedButton.icon(
+                onPressed: _openApplyLeaveModal,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(
+                  'Apply Leave',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Container(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _LeaveColors.primaryTeal,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  elevation: 0,
+                ),
+              );
+
+              final utilBox = Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: _LeaveColors.softBackground,
@@ -858,6 +859,7 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
                   border: Border.all(color: _LeaveColors.subtleBorder),
                 ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     _UtilizationRing(percent: utilizationPct),
                     const SizedBox(width: 10),
@@ -884,8 +886,26 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
                     ),
                   ],
                 ),
-              ),
-            ],
+              );
+
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    applyBtn,
+                    const SizedBox(height: 10),
+                    utilBox,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: applyBtn),
+                  const SizedBox(width: 12),
+                  utilBox,
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -936,17 +956,20 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
   // ===========================================================================
 
   Widget _buildBalancesGrid() {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: _balances.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 1.45,
-      ),
-      itemBuilder: (context, index) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 600 ? 4 : 2;
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _balances.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            mainAxisExtent: 126,
+          ),
+          itemBuilder: (context, index) {
         final b = _balances[index];
         return Container(
           padding: const EdgeInsets.all(14),
@@ -1058,6 +1081,8 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
               ),
             ],
           ),
+        );
+      },
         );
       },
     );
