@@ -1,49 +1,24 @@
 class ApiConstants {
-  // =========================================================================
-  // 🟢 FIXED: Added trailing slash to prevent cPanel HTTP 301 Redirect Payload Drops
-  // =========================================================================
-  static const String baseUrl = 'https://www.workack.com/attendance-app/';
+  static const String baseUrl =
+      'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms';
+
+  static const String tokenKey = 'jwt_token';
 
   // ==========================================
-  // DASHBOARD & ATTENDANCE
+  // AUTHENTICATION & PROFILE (HRMS-Workack)
   // ==========================================
-  // ✅ Dashboard Data
-  static const String getDashboard = '${baseUrl}get_dashboard.php';
-  
-  // ✅ Attendance History
-  static const String getHistory = '${baseUrl}get_history.php'; 
-  
-  // ✅ Save Attendance / Face Scan Sync
-  static const String saveAttendance = '${baseUrl}save_attendance.php'; 
+  static const String login = '$baseUrl/auth/login';
+  static const String me = '$baseUrl/auth/me';
+  static const String updateProfile = '$baseUrl/auth/profile';
+  static const String changePassword = '$baseUrl/auth/change-password';
 
   // ==========================================
-  // LEAVES
+  // CORE MODULES (HRMS-Workack)
   // ==========================================
-  static const String getLeaveHistory = '${baseUrl}get_leave_history.php'; 
-  static const String applyLeave = '${baseUrl}apply_leave.php';
-
-  // ==========================================
-  // AUTHENTICATION
-  // ==========================================
-  static const String login = '${baseUrl}login.php';
-
-  // ==========================================
-  // PROFILE
-  // ==========================================
-  static const String getProfile = '${baseUrl}get_profile.php';
-  static const String updateProfile = '${baseUrl}update_profile.php';
-  static const String updatePassword = '${baseUrl}update_password.php';
-
-  // ==========================================
-  // TASKS
-  // ==========================================
-  static const String getTasks = '${baseUrl}get_tasks.php';
-  static const String updateTaskStatus = '${baseUrl}update_task_status.php';
-  static const String addTask = '${baseUrl}add_task.php';
-  static const String deleteTask = '${baseUrl}delete_task.php';
-
-  // ==========================================
-  // ANNOUNCEMENTS
-  // ==========================================
-  static const String getAnnouncements = '${baseUrl}get_announcements.php';
+  static const String tasks = '$baseUrl/tasks';
+  static const String wfh = '$baseUrl/wfh';
+  static const String attendance = '$baseUrl/attendance';
+  static const String leaves = '$baseUrl/leaves';
+  static const String announcements = '$baseUrl/announcements';
+  static const String chat = '$baseUrl/chat';
 }

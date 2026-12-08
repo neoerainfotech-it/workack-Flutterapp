@@ -7,7 +7,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:flutter/foundation.dart';
-import 'dart:ui';
 import 'dart:io' as io; 
 import 'dart:async';
 import 'dart:convert';
@@ -205,7 +204,6 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
 
   String _employeeName = "Loading...";
   String _jobTitle = "Loading...";
-  Map<String, dynamic> _todayData = {};
 
   Uint8List? _customAvatarBytes;
   String? _customAvatarPath;
@@ -214,7 +212,36 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   int _totalAnnouncements = 0; 
 
   // Admin Corporate Switch Tracker State Variable
-  bool _isCameraRequiredByAdmin = true; 
+  bool _isCameraRequiredByAdmin = true;
+  String _workMode = 'Office';
+
+  String? _readToken(SharedPreferences prefs) {
+    final raw = prefs.getString(ApiConstants.tokenKey) ??
+        prefs.getString('token') ??
+        prefs.getString('auth_token');
+    return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
+  }
+
+  Map<String, String> _authHeaders(
+    String token, {
+    bool includeJsonContentType = false,
+  }) {
+    return {
+      'Accept': 'application/json',
+      if (includeJsonContentType) 'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
+  dynamic _decodeJsonSafe(String body) {
+    final clean = body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    if (clean.isEmpty) return null;
+    try {
+      return jsonDecode(clean);
+    } catch (_) {
+      return null;
+    }
+  }
 
   bool _isAbsent(DateTime date) {
     if (date.isAfter(DateTime.now()) || _getDateKey(date) == _todayKey) return false;
@@ -276,49 +303,101 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   Future<void> fetchAttendanceHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? empId = prefs.getString('emp_id');
-      final String? companyId = prefs.getString('company_id');
-      if (empId == null) return;
+      final token = _readToken(prefs);
+      if (token == null) return;
 
-      final String formattedDate = DateFormat('yyyy-MM-dd').format(_selectedDate);
-
-      final response = await http.post(
-        Uri.parse(ApiConstants.getHistory),
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: {
-          'emp_id': empId,
-          'company_id': companyId ?? '0',
-          'date': formattedDate, 
+      final uri = Uri.parse('${ApiConstants.attendance}/my').replace(
+        queryParameters: {
+          'month': _selectedDate.month.toString(),
+          'year': _selectedDate.year.toString(),
         },
       );
 
-      if (response.statusCode == 200) {
-        String cleanBody = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-        final data = json.decode(cleanBody);
-        
-        if (data['status'] == 'success') {
-          setState(() {
-            _attendanceLogs = (data['data'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>(); 
-            String key = _getDateKey(_selectedDate);
-            if (!_attendanceDatabase.containsKey(key)) {
-              _attendanceDatabase[key] = <String, dynamic>{};
-            }
-            
-            if (_attendanceLogs.isNotEmpty) {
-              _attendanceLogs.sort((a, b) => (a['check_in_time'] ?? '').compareTo(b['check_in_time'] ?? ''));
-              _attendanceDatabase[key]['checkInTime'] = _attendanceLogs.first['check_in_time'];
-            } else if (_selectedDate.isBefore(DateTime.now()) && _getDateKey(_selectedDate) != _todayKey) {
-              _attendanceDatabase[key]['checkInTime'] = null; 
-            }
-            _saveState(); 
-          });
+      final response = await http
+          .get(uri, headers: _authHeaders(token))
+          .timeout(const Duration(seconds: 20));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) return;
+
+      final decoded = _decodeJsonSafe(response.body);
+      final rawList = decoded is List
+          ? decoded
+          : (decoded is Map<String, dynamic>
+              ? (decoded['records'] ?? decoded['data'] ?? const [])
+              : const []);
+
+      if (rawList is! List) return;
+
+      final targetIso = _getDateKey(_selectedDate);
+      final targetDisplay = DateFormat('dd MMM yyyy').format(_selectedDate);
+      final matchedLogs = <Map<String, dynamic>>[];
+
+      for (final item in rawList.whereType<Map<String, dynamic>>()) {
+        final rawCheckIn =
+            (item['check_in_time'] ?? item['checkInTime'] ?? item['checkIn'] ?? '')
+                .toString();
+        final rawDate = (item['date'] ?? '').toString();
+
+        bool isSameDay = false;
+        if (rawDate == targetIso || rawDate == targetDisplay) {
+          isSameDay = true;
         } else {
-           _showInlineStatus("Server says: ${data['message']}");
+          final parsedIn = DateTime.tryParse(rawCheckIn);
+          if (parsedIn != null && _getDateKey(parsedIn) == targetIso) {
+            isSameDay = true;
+          } else {
+            final parsedDate = DateTime.tryParse(rawDate);
+            if (parsedDate != null && _getDateKey(parsedDate) == targetIso) {
+              isSameDay = true;
+            }
+          }
+        }
+
+        if (isSameDay) {
+          matchedLogs.add({
+            'check_in_time': rawCheckIn.isNotEmpty && rawCheckIn != '—'
+                ? rawCheckIn
+                : null,
+            'check_out_time':
+                (item['check_out_time'] ?? item['checkOutTime'] ?? item['checkOut'])
+                    ?.toString(),
+            'break_minutes': item['break_minutes'] ??
+                item['breakMinutes'] ??
+                _parseBreakMinutes(item['breakDur'] ?? item['break_dur']),
+            'break_type':
+                (item['break_type'] ?? item['breakType'] ?? 'Break').toString(),
+          });
         }
       }
+
+      if (!mounted) return;
+      setState(() {
+        _attendanceLogs = matchedLogs;
+        final String key = _getDateKey(_selectedDate);
+        _attendanceDatabase[key] ??= <String, dynamic>{};
+
+        if (_attendanceLogs.isNotEmpty) {
+          _attendanceLogs.sort((a, b) =>
+              (a['check_in_time']?.toString() ?? '')
+                  .compareTo(b['check_in_time']?.toString() ?? ''));
+          _attendanceDatabase[key]['checkInTime'] =
+              _attendanceLogs.first['check_in_time'];
+        } else if (_selectedDate.isBefore(DateTime.now()) &&
+            _getDateKey(_selectedDate) != _todayKey) {
+          _attendanceDatabase[key]['checkInTime'] = null;
+        }
+        _saveState();
+      });
     } catch (e) {
       debugPrint("History Fetch Crash: $e");
     }
+  }
+
+  int _parseBreakMinutes(dynamic raw) {
+    if (raw == null) return 0;
+    if (raw is num) return raw.toInt();
+    final digits = RegExp(r'\d+').firstMatch(raw.toString())?.group(0);
+    return digits != null ? (int.tryParse(digits) ?? 0) : 0;
   }
 
   @override
@@ -400,91 +479,189 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   Future<void> _fetchDashboardData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? empId = prefs.getString('emp_id');
-      final String? companyId = prefs.getString('company_id');
 
       if (kIsWeb) {
         final savedWeb = prefs.getString('profile_image_web');
-        if (savedWeb != null) setState(() => _customAvatarBytes = base64Decode(savedWeb));
+        if (savedWeb != null) {
+          setState(() => _customAvatarBytes = base64Decode(savedWeb));
+        }
       } else {
         setState(() => _customAvatarPath = prefs.getString('profile_image_mobile'));
       }
-      
-      if (empId == null) return;
 
-      final response = await http.post(
-        Uri.parse(ApiConstants.getDashboard),
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: {
-          'emp_id': empId,
-          'company_id': companyId ?? '0',
-        },
-      );
+      final cachedName = prefs.getString('full_name') ?? '';
+      final cachedRole = prefs.getString('role_name') ?? '';
+      if (cachedName.isNotEmpty && _employeeName == 'Loading...') {
+        setState(() {
+          _employeeName = cachedName;
+          _jobTitle = cachedRole.isNotEmpty ? cachedRole : 'Employee';
+        });
+      }
 
-      if (response.statusCode == 200) {
-        final responseData = json.decode(response.body);
-        if (responseData['status'] == 'success') {
-          final dashboardData = responseData['data'];
-          if (dashboardData == null || dashboardData is! Map || dashboardData.isEmpty) return;
-          
-          final employeeInfo = dashboardData['employee'];
-          if (employeeInfo == null || employeeInfo is! Map) return;
-          
-          setState(() {
-            _employeeName = employeeInfo['full_name']?.toString() ?? 'Guest User';
-            _jobTitle = employeeInfo['job_title']?.toString() ?? 'Employee';
+      final token = _readToken(prefs);
+      if (token == null) return;
 
-            _officeLat = employeeInfo['office_lat'] != null ? double.tryParse(employeeInfo['office_lat'].toString()) : null;
-            _officeLon = employeeInfo['office_lon'] != null ? double.tryParse(employeeInfo['office_lon'].toString()) : null;
+      final headers = _authHeaders(token);
+      final responses = await Future.wait([
+        http
+            .get(Uri.parse('${ApiConstants.attendance}/today-status'), headers: headers)
+            .timeout(const Duration(seconds: 15))
+            .catchError((_) => http.Response('', 500)),
+        http
+            .get(Uri.parse('${ApiConstants.attendance}/company-location'), headers: headers)
+            .timeout(const Duration(seconds: 15))
+            .catchError((_) => http.Response('', 500)),
+        http
+            .get(Uri.parse(ApiConstants.me), headers: headers)
+            .timeout(const Duration(seconds: 15))
+            .catchError((_) => http.Response('', 500)),
+        http
+            .get(Uri.parse(ApiConstants.announcements), headers: headers)
+            .timeout(const Duration(seconds: 15))
+            .catchError((_) => http.Response('', 500)),
+      ]);
 
-            _isCameraRequiredByAdmin = (employeeInfo['camera_required'] ?? 1) == 1;
+      if (!mounted) return;
 
-            _todayData = (dashboardData['today'] as Map?)?.cast<String, dynamic>() ?? {};
-            _totalAnnouncements = dashboardData['total_announcements'] ?? 1; 
-            
-            int lastSeen = prefs.getInt('seen_announcements') ?? 0;
-            _unreadAnnouncements = _totalAnnouncements > lastSeen ? _totalAnnouncements - lastSeen : 0;
+      final todayRes = responses[0];
+      final locRes = responses[1];
+      final meRes = responses[2];
+      final annRes = responses[3];
 
-            _attendanceDatabase[_todayKey] ??= <String, dynamic>{};
-            final todayMap = _attendanceDatabase[_todayKey] as Map<String, dynamic>;
-            final bool isLocallyOnBreak =
-                todayMap['workState'] == WorkState.onBreak.index &&
-                todayMap['breakStartTime'] != null;
-
-            if (_todayData['status'] == 'Checked Out') {
-              todayMap['workState'] = WorkState.checkedOut.index;
-              todayMap['breakStartTime'] = null;
-            } else if (_todayData['status'] == 'On Break') {
-              todayMap['workState'] = WorkState.onBreak.index;
-              todayMap['breakStartTime'] ??=
-                  _todayData['break_start_time']?.toString() ?? DateTime.now().toIso8601String();
-            } else if (_todayData['status'] == 'Checked In') {
-              // Preserve active local break if get_dashboard.php still reports 'Checked In'
-              if (!isLocallyOnBreak) {
-                todayMap['workState'] = WorkState.checkedIn.index;
-                todayMap['breakStartTime'] = null;
-              }
-            } else {
-              if (!isLocallyOnBreak) {
-                todayMap['workState'] = WorkState.initial.index;
-              }
-            }
-
-            if (_todayData['break_minutes'] != null) {
-              final serverBreak = int.tryParse(_todayData['break_minutes'].toString()) ?? 0;
-              final localBreak = todayMap['breakMinutes'] as int? ?? 0;
-              if (serverBreak > localBreak) {
-                todayMap['breakMinutes'] = serverBreak;
-              }
-            }
-
-            todayMap['checkInTime'] = _todayData['check_in_time'];
-            todayMap['checkOutTime'] = _todayData['check_out_time'];
-            todayMap['durationMinutes'] = _todayData['duration_minutes'];
-          });
-          _saveState();
+      Map<String, dynamic> parsedToday = {};
+      if (todayRes.statusCode >= 200 && todayRes.statusCode < 300) {
+        final decoded = _decodeJsonSafe(todayRes.body);
+        if (decoded is Map<String, dynamic>) {
+          parsedToday = decoded['session'] is Map<String, dynamic>
+              ? decoded['session'] as Map<String, dynamic>
+              : (decoded['today'] is Map<String, dynamic>
+                  ? decoded['today'] as Map<String, dynamic>
+                  : (decoded['data'] is Map<String, dynamic>
+                      ? decoded['data'] as Map<String, dynamic>
+                      : decoded));
         }
       }
+
+      double? parsedLat = _officeLat;
+      double? parsedLon = _officeLon;
+      bool parsedCamReq = _isCameraRequiredByAdmin;
+      if (locRes.statusCode >= 200 && locRes.statusCode < 300) {
+        final decoded = _decodeJsonSafe(locRes.body);
+        if (decoded is Map<String, dynamic>) {
+          final locMap = decoded['location'] is Map<String, dynamic>
+              ? decoded['location'] as Map<String, dynamic>
+              : (decoded['data'] is Map<String, dynamic>
+                  ? decoded['data'] as Map<String, dynamic>
+                  : decoded);
+          final rawLat = locMap['latitude'] ?? locMap['office_lat'] ?? locMap['lat'];
+          final rawLon = locMap['longitude'] ?? locMap['office_lon'] ?? locMap['lon'];
+          if (rawLat != null) parsedLat = double.tryParse(rawLat.toString());
+          if (rawLon != null) parsedLon = double.tryParse(rawLon.toString());
+          if (locMap['cameraRequired'] != null) {
+            parsedCamReq = locMap['cameraRequired'] == true || locMap['cameraRequired'] == 1;
+          } else if (locMap['camera_required'] != null) {
+            parsedCamReq = locMap['camera_required'] == true || locMap['camera_required'] == 1;
+          }
+        }
+      }
+
+      String resolvedName = _employeeName == 'Loading...' ? 'Guest User' : _employeeName;
+      String resolvedTitle = _jobTitle == 'Loading...' ? 'Employee' : _jobTitle;
+      String resolvedMode = _workMode;
+      if (meRes.statusCode >= 200 && meRes.statusCode < 300) {
+        final decoded = _decodeJsonSafe(meRes.body);
+        if (decoded is Map<String, dynamic>) {
+          final userMap = decoded['user'] is Map<String, dynamic>
+              ? decoded['user'] as Map<String, dynamic>
+              : (decoded['data'] is Map<String, dynamic>
+                  ? decoded['data'] as Map<String, dynamic>
+                  : decoded);
+          final n = (userMap['name'] ?? userMap['fullName'] ?? userMap['full_name'])?.toString();
+          final t = (userMap['designation'] ??
+                  userMap['jobTitle'] ??
+                  userMap['roleName'] ??
+                  userMap['role'])
+              ?.toString();
+          final wm = (userMap['workMode'] ?? userMap['work_mode'])?.toString();
+          if (n != null && n.isNotEmpty) resolvedName = n;
+          if (t != null && t.isNotEmpty) resolvedTitle = t;
+          if (wm != null && wm.isNotEmpty) resolvedMode = wm;
+        }
+      }
+
+      int totalAnnouncements = _totalAnnouncements;
+      if (annRes.statusCode >= 200 && annRes.statusCode < 300) {
+        final decoded = _decodeJsonSafe(annRes.body);
+        if (decoded is List) {
+          totalAnnouncements = decoded.length;
+        } else if (decoded is Map<String, dynamic>) {
+          final list = decoded['announcements'] ?? decoded['data'] ?? decoded['items'];
+          if (list is List) totalAnnouncements = list.length;
+        }
+      }
+
+      final int lastSeen = prefs.getInt('seen_announcements') ?? 0;
+
+      setState(() {
+        _employeeName = resolvedName;
+        _jobTitle = resolvedTitle;
+        _officeLat = parsedLat;
+        _officeLon = parsedLon;
+        _isCameraRequiredByAdmin = parsedCamReq;
+        _workMode = (parsedToday['workMode'] ??
+                parsedToday['work_mode'] ??
+                parsedToday['mode'] ??
+                resolvedMode)
+            .toString();
+
+        _totalAnnouncements = totalAnnouncements;
+        _unreadAnnouncements =
+            _totalAnnouncements > lastSeen ? _totalAnnouncements - lastSeen : 0;
+
+        _attendanceDatabase[_todayKey] ??= <String, dynamic>{};
+        final todayMap = _attendanceDatabase[_todayKey] as Map<String, dynamic>;
+        final bool isLocallyOnBreak =
+            todayMap['workState'] == WorkState.onBreak.index &&
+            todayMap['breakStartTime'] != null;
+
+        final rawState = (parsedToday['state'] ?? parsedToday['status'] ?? '')
+            .toString()
+            .toUpperCase();
+        if (rawState == 'COMPLETED' || rawState == 'CHECKED OUT' || rawState == 'CHECKED_OUT') {
+          todayMap['workState'] = WorkState.checkedOut.index;
+          todayMap['breakStartTime'] = null;
+        } else if (rawState == 'ON_BREAK' || rawState == 'ON BREAK') {
+          todayMap['workState'] = WorkState.onBreak.index;
+          todayMap['breakStartTime'] ??=
+              (parsedToday['breakStartTime'] ?? parsedToday['break_start_time'])?.toString() ??
+                  DateTime.now().toIso8601String();
+        } else if (rawState == 'WORKING' || rawState == 'CHECKED IN' || rawState == 'CHECKED_IN') {
+          if (!isLocallyOnBreak) {
+            todayMap['workState'] = WorkState.checkedIn.index;
+            todayMap['breakStartTime'] = null;
+          }
+        } else if (todayRes.statusCode >= 200 && todayRes.statusCode < 300) {
+          if (!isLocallyOnBreak) {
+            todayMap['workState'] = WorkState.initial.index;
+          }
+        }
+
+        final rawBreakSecs = parsedToday['totalBreakSeconds'] ?? parsedToday['total_break_seconds'];
+        final rawBreakMins = parsedToday['breakMinutes'] ?? parsedToday['break_minutes'];
+        final int serverBreak = rawBreakMins != null
+            ? (int.tryParse(rawBreakMins.toString()) ?? 0)
+            : (rawBreakSecs is num ? (rawBreakSecs.toInt() ~/ 60) : 0);
+        final int localBreak = todayMap['breakMinutes'] as int? ?? 0;
+        if (serverBreak > localBreak) {
+          todayMap['breakMinutes'] = serverBreak;
+        }
+
+        final checkIn = parsedToday['checkInTime'] ?? parsedToday['check_in_time'];
+        final checkOut = parsedToday['checkOutTime'] ?? parsedToday['check_out_time'];
+        if (checkIn != null) todayMap['checkInTime'] = checkIn;
+        if (checkOut != null) todayMap['checkOutTime'] = checkOut;
+      });
+      _saveState();
     } catch (e) {
       debugPrint('Dashboard fetch error: $e');
     }
@@ -1382,48 +1559,90 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     );
   }
 
-  Future<void> _syncAttendanceWithServer(String action, String isoTime, {int breakMins = 0, String? breakType, double? lat, double? lon}) async {
-    final logger = Logger(printer: PrettyPrinter(methodCount: 0, lineLength: 80, colors: true, printEmojis: true));
+  Future<void> _syncAttendanceWithServer(
+    String action,
+    String isoTime, {
+    int breakMins = 0,
+    String? breakType,
+    double? lat,
+    double? lon,
+  }) async {
+    final logger = Logger(
+      printer: PrettyPrinter(
+        methodCount: 0,
+        lineLength: 80,
+        colors: true,
+        printEmojis: true,
+      ),
+    );
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? empId = prefs.getString('emp_id');
-      final String? companyId = prefs.getString('company_id'); 
-
-      if (empId == null || empId.isEmpty) {
-        logger.w("Cannot sync: emp_id is empty");
+      final token = _readToken(prefs);
+      if (token == null) {
+        logger.w('Cannot sync: JWT token is missing');
         return;
       }
 
-      Map<String, String> requestBody = {
-        'emp_id': empId.toString(),
-        'company_id': (companyId ?? '0').toString(),
-        'action': action.toString(),
-        'time': isoTime.toString(),
-        'break_minutes': breakMins.toString(), 
-        'break_type': (breakType ?? '').toString(),
-      };
+      late final Uri uri;
+      late final Map<String, dynamic> requestBody;
 
-      if (lat != null && lon != null) {
-        requestBody['lat'] = lat.toString();
-        requestBody['lon'] = lon.toString();
+      switch (action) {
+        case 'check_in':
+          uri = Uri.parse('${ApiConstants.attendance}/check-in');
+          requestBody = {
+            if (lat != null) 'latitude': lat,
+            if (lon != null) 'longitude': lon,
+            'workMode': _workMode,
+          };
+          break;
+        case 'start_break':
+          uri = Uri.parse('${ApiConstants.attendance}/break/start');
+          requestBody = {
+            'breakType': breakType ?? 'Break',
+          };
+          break;
+        case 'end_break':
+          uri = Uri.parse('${ApiConstants.attendance}/break/end');
+          requestBody = <String, dynamic>{};
+          break;
+        case 'check_out':
+          uri = Uri.parse('${ApiConstants.attendance}/check-out');
+          requestBody = {
+            if (lat != null) 'latitude': lat,
+            if (lon != null) 'longitude': lon,
+          };
+          break;
+        default:
+          return;
       }
 
-      logger.d("Sending data package bundle payload to server: $requestBody");
+      logger.d('Sending $action payload to $uri: $requestBody');
 
-      final response = await http.post(
-        Uri.parse('https://www.workack.com/attendance-app/save_attendance.php'),
-        headers: { 
-          "Content-Type": "application/x-www-form-urlencoded",
-          "Accept": "application/json"
-        },
-        body: requestBody,
-      ).timeout(const Duration(seconds: 12)); 
+      final response = await http
+          .post(
+            uri,
+            headers: _authHeaders(token, includeJsonContentType: true),
+            body: jsonEncode(requestBody),
+          )
+          .timeout(const Duration(seconds: 15));
 
-      logger.i("Server response [${response.statusCode}]: ${response.body}");
-
+      logger.i('Server response [${response.statusCode}]: ${response.body}');
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final decoded = _decodeJsonSafe(response.body);
+        final msg = decoded is Map
+            ? (decoded['message'] ?? decoded['error'])?.toString()
+            : null;
+        _showInlineStatus(
+          (msg != null && msg.isNotEmpty)
+              ? msg
+              : 'Sync failed (${response.statusCode})',
+        );
+      } else {
+        await _fetchDashboardData();
+      }
     } catch (e) {
-      logger.e("🛑 TRANSIT ERROR: $e");
-      _showInlineStatus("Offline Sync Completed Locally.");
+      logger.e('🛑 TRANSIT ERROR: $e');
+      _showInlineStatus('Offline Sync Completed Locally.');
     }
   }
 }

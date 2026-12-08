@@ -273,19 +273,26 @@ class HttpChatRepository implements ChatRepository {
   final http.Client _client;
 
   HttpChatRepository({
-    this.baseUrl = 'https://www.workack.com/',
+    this.baseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
     http.Client? client,
   }) : _client = client ?? http.Client();
 
   String get _normalizedBase => baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
 
+  String? _resolveToken(SharedPreferences prefs) {
+    final token = prefs.getString(ApiConstants.tokenKey) ??
+        prefs.getString('token') ??
+        prefs.getString('auth_token');
+    return (token != null && token.trim().isNotEmpty) ? token.trim() : null;
+  }
+
   Future<Map<String, String>> _headers() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token') ?? prefs.getString('auth_token');
+    final token = _resolveToken(prefs);
     return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
-      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      if (token != null) 'Authorization': 'Bearer $token',
     };
   }
 
@@ -293,52 +300,22 @@ class HttpChatRepository implements ChatRepository {
   Future<ChatChannelsBundle> fetchChannels() async {
     final prefs = await SharedPreferences.getInstance();
     final empId = prefs.getString('emp_id') ?? '';
-    final companyId = prefs.getString('company_id') ?? '0';
     final userName = prefs.getString('full_name') ?? 'User';
+    final token = _resolveToken(prefs);
 
-    if (empId.isEmpty) {
+    if (token == null) {
       throw Exception('Session expired. Please log in again.');
     }
 
-    final headers = await _headers();
-    final token = prefs.getString('token') ?? prefs.getString('auth_token');
-
-    if (token != null && token.isNotEmpty) {
-      final uri = Uri.parse('${_normalizedBase}api/chat/channels');
-      final res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 15));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw Exception('Failed to load chats (${res.statusCode}).');
-      }
-      final decoded = jsonDecode(res.body);
-      return _bundleFromJson(decoded, empId, userName);
-    }
-
-    // Fallback to PHP / Workack session endpoints if no JWT token
-    final uri = Uri.parse('${ApiConstants.baseUrl}get_chat_channels.php');
+    final uri = Uri.parse('${_normalizedBase}chat/channels');
     final res = await _client
-        .post(
-          uri,
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {'emp_id': empId, 'company_id': companyId},
-        )
+        .get(uri, headers: await _headers())
         .timeout(const Duration(seconds: 15));
-
-    if (res.statusCode == 404) {
-      return ChatChannelsBundle(
-        recent: const [],
-        directs: const [],
-        groups: const [],
-        currentUserId: empId,
-        currentUserName: userName,
-        currentUserRole: 'Member',
-      );
-    }
-    if (res.statusCode != 200) {
+    if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('Failed to load chats (${res.statusCode}).');
     }
-
     final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = jsonDecode(clean);
+    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
     return _bundleFromJson(decoded, empId, userName);
   }
 
@@ -379,44 +356,23 @@ class HttpChatRepository implements ChatRepository {
   @override
   Future<List<ChatMessageModel>> fetchMessages(String channelId) async {
     final prefs = await SharedPreferences.getInstance();
-    final empId = prefs.getString('emp_id') ?? '';
-    final token = prefs.getString('token') ?? prefs.getString('auth_token');
-
-    if (token != null && token.isNotEmpty) {
-      final uri = Uri.parse('${_normalizedBase}api/chat/messages/$channelId');
-      final res = await _client
-          .get(uri, headers: await _headers())
-          .timeout(const Duration(seconds: 15));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw Exception('Failed to load messages (${res.statusCode}).');
-      }
-      final decoded = jsonDecode(res.body);
-      final list = decoded is List
-          ? decoded
-          : (decoded is Map ? (decoded['messages'] ?? decoded['data'] ?? []) : []);
-      return (list as List)
-          .whereType<Map<String, dynamic>>()
-          .map(ChatMessageModel.fromJson)
-          .toList();
+    final token = _resolveToken(prefs);
+    if (token == null) {
+      throw Exception('Session expired. Please log in again.');
     }
 
-    final uri = Uri.parse('${ApiConstants.baseUrl}get_chat_messages.php');
+    final uri = Uri.parse('${_normalizedBase}chat/channels/$channelId/messages');
     final res = await _client
-        .post(
-          uri,
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {'emp_id': empId, 'channel_id': channelId},
-        )
+        .get(uri, headers: await _headers())
         .timeout(const Duration(seconds: 15));
-
-    if (res.statusCode == 404) return const [];
-    if (res.statusCode != 200) {
+    if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('Failed to load messages (${res.statusCode}).');
     }
-
     final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = jsonDecode(clean);
-    final list = decoded is Map ? (decoded['data'] ?? decoded['messages'] ?? []) : [];
+    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    final list = decoded is List
+        ? decoded
+        : (decoded is Map ? (decoded['messages'] ?? decoded['data'] ?? []) : []);
     return (list as List)
         .whereType<Map<String, dynamic>>()
         .map(ChatMessageModel.fromJson)
@@ -433,54 +389,37 @@ class HttpChatRepository implements ChatRepository {
     final prefs = await SharedPreferences.getInstance();
     final empId = prefs.getString('emp_id') ?? '';
     final userName = prefs.getString('full_name') ?? 'User';
-    final token = prefs.getString('token') ?? prefs.getString('auth_token');
+    final token = _resolveToken(prefs);
+    if (token == null) {
+      throw Exception('Session expired. Please log in again.');
+    }
 
-    if (token != null && token.isNotEmpty) {
-      final uri = Uri.parse('${_normalizedBase}api/chat/messages');
-      final res = await _client
-          .post(
-            uri,
-            headers: await _headers(),
-            body: jsonEncode({
-              'channelId': channelId,
-              'message': text,
-              if (replyTo != null) 'replyTo': replyTo.toJson(),
-              if (attachment != null) 'attachment': attachment.toJson(),
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+    final uri = Uri.parse('${_normalizedBase}chat/channels/$channelId/messages');
+    final res = await _client
+        .post(
+          uri,
+          headers: await _headers(),
+          body: jsonEncode({
+            'channelId': channelId,
+            'message': text,
+            if (replyTo != null) 'replyTo': replyTo.toJson(),
+            if (attachment != null) 'attachment': attachment.toJson(),
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
 
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw Exception('Failed to send message (${res.statusCode}).');
-      }
-      final decoded = jsonDecode(res.body);
-      if (decoded is Map<String, dynamic>) {
-        final msgMap = decoded['message'] is Map<String, dynamic>
-            ? decoded['message'] as Map<String, dynamic>
-            : (decoded['data'] is Map<String, dynamic>
-                ? decoded['data'] as Map<String, dynamic>
-                : decoded);
-        return ChatMessageModel.fromJson(msgMap);
-      }
-    } else {
-      final uri = Uri.parse('${ApiConstants.baseUrl}send_chat_message.php');
-      final res = await _client
-          .post(
-            uri,
-            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {
-              'emp_id': empId,
-              'channel_id': channelId,
-              'message': text,
-              if (replyTo != null) 'reply_to': jsonEncode(replyTo.toJson()),
-              if (attachment != null) 'attachment': jsonEncode(attachment.toJson()),
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (res.statusCode != 200) {
-        throw Exception('Failed to send message (${res.statusCode}).');
-      }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Failed to send message (${res.statusCode}).');
+    }
+    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    if (decoded is Map<String, dynamic>) {
+      final msgMap = decoded['message'] is Map<String, dynamic>
+          ? decoded['message'] as Map<String, dynamic>
+          : (decoded['data'] is Map<String, dynamic>
+              ? decoded['data'] as Map<String, dynamic>
+              : decoded);
+      return ChatMessageModel.fromJson(msgMap);
     }
 
     return ChatMessageModel(
@@ -501,61 +440,35 @@ class HttpChatRepository implements ChatRepository {
     required List<String> memberIds,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    final empId = prefs.getString('emp_id') ?? '';
-    final companyId = prefs.getString('company_id') ?? '0';
-    final token = prefs.getString('token') ?? prefs.getString('auth_token');
-
-    if (token != null && token.isNotEmpty) {
-      final uri = Uri.parse('${_normalizedBase}api/chat/channels');
-      final res = await _client
-          .post(
-            uri,
-            headers: await _headers(),
-            body: jsonEncode({
-              'name': name,
-              'description': description,
-              'members': memberIds,
-              'type': 'GROUP',
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw Exception('Failed to create group (${res.statusCode}).');
-      }
-      final decoded = jsonDecode(res.body);
-      final map = decoded is Map<String, dynamic>
-          ? (decoded['channel'] is Map<String, dynamic>
-              ? decoded['channel'] as Map<String, dynamic>
-              : decoded)
-          : <String, dynamic>{};
-      return ChatConversation.fromJson(map);
+    final token = _resolveToken(prefs);
+    if (token == null) {
+      throw Exception('Session expired. Please log in again.');
     }
 
-    final uri = Uri.parse('${ApiConstants.baseUrl}create_chat_group.php');
+    final uri = Uri.parse('${_normalizedBase}chat/channels');
     final res = await _client
         .post(
           uri,
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {
-            'emp_id': empId,
-            'company_id': companyId,
+          headers: await _headers(),
+          body: jsonEncode({
             'name': name,
             'description': description,
-            'members': jsonEncode(memberIds),
-          },
+            'members': memberIds,
+            'type': 'GROUP',
+          }),
         )
         .timeout(const Duration(seconds: 15));
-
-    if (res.statusCode != 200) {
+    if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('Failed to create group (${res.statusCode}).');
     }
-    return ChatConversation(
-      id: 'grp-${DateTime.now().millisecondsSinceEpoch}',
-      name: name,
-      type: 'GROUP',
-      description: description,
-      membersCount: memberIds.length + 1,
-    );
+    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    final map = decoded is Map<String, dynamic>
+        ? (decoded['channel'] is Map<String, dynamic>
+            ? decoded['channel'] as Map<String, dynamic>
+            : decoded)
+        : <String, dynamic>{};
+    return ChatConversation.fromJson(map);
   }
 }
 

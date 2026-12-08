@@ -535,7 +535,7 @@ class HttpAttendanceRepository implements AttendanceRepository {
   final http.Client _client;
 
   HttpAttendanceRepository({
-    required this.baseUrl,
+    this.baseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
     this.tokenProvider,
     http.Client? client,
   }) : _client = client ?? http.Client();
@@ -547,7 +547,9 @@ class HttpAttendanceRepository implements AttendanceRepository {
       return tokenProvider!();
     }
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('token') ?? prefs.getString('auth_token');
+    return prefs.getString(ApiConstants.tokenKey) ??
+        prefs.getString('token') ??
+        prefs.getString('auth_token');
   }
 
   Map<String, String> _bearerHeaders(String? token) {
@@ -603,345 +605,65 @@ class HttpAttendanceRepository implements AttendanceRepository {
     int? year,
   }) async {
     final token = await _resolveToken();
-    if (token != null && token.isNotEmpty) {
-      final path = employeeId != null && employeeId.isNotEmpty
-          ? 'api/attendance/employee/$employeeId'
-          : 'api/attendance/my';
-
-      final query = <String, String>{};
-      if (month != null) query['month'] = month.toString();
-      if (year != null) query['year'] = year.toString();
-
-      final uri = Uri.parse('$_normalizedBase$path')
-          .replace(queryParameters: query.isEmpty ? null : query);
-
-      final res = await _client.get(uri, headers: _bearerHeaders(token));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        _throwForStatus(res);
-      }
-
-      final decoded = jsonDecode(res.body);
-      return AttendanceResponse.fromJson(decoded);
-    }
-
-    // Fallback to existing Workack app session (emp_id + company_id in SharedPreferences)
-    final prefs = await SharedPreferences.getInstance();
-    final targetEmpId = (employeeId != null && employeeId.isNotEmpty)
-        ? employeeId
-        : prefs.getString('emp_id');
-    final companyId = prefs.getString('company_id') ?? '0';
-
-    if (targetEmpId == null || targetEmpId.isEmpty) {
+    if (token == null || token.isEmpty) {
       throw const AttendanceApiException(
         'Authentication Error: Please log in again.',
         statusCode: 401,
       );
     }
 
-    final historyRes = await _client
-        .post(
-          Uri.parse(ApiConstants.getHistory),
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {'emp_id': targetEmpId, 'company_id': companyId},
-        )
-        .timeout(const Duration(seconds: 30));
+    final path = employeeId != null && employeeId.isNotEmpty
+        ? 'attendance/employee/$employeeId'
+        : 'attendance/my';
 
-    if (historyRes.statusCode < 200 || historyRes.statusCode >= 300) {
-      _throwForStatus(historyRes);
+    final query = <String, String>{};
+    if (month != null) query['month'] = month.toString();
+    if (year != null) query['year'] = year.toString();
+
+    final uri = Uri.parse('$_normalizedBase$path')
+        .replace(queryParameters: query.isEmpty ? null : query);
+
+    final res = await _client
+        .get(uri, headers: _bearerHeaders(token))
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwForStatus(res);
     }
 
-    final cleanHistory = historyRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final historyJson = jsonDecode(cleanHistory);
-    final rawList = (historyJson is Map<String, dynamic> && historyJson['data'] is List)
-        ? historyJson['data'] as List
-        : <dynamic>[];
-
-    final records = rawList
-        .whereType<Map<String, dynamic>>()
-        .map(_recordFromPhpRow)
-        .toList();
-
-    AttendanceEmployee? employee;
-    WorkSession? todaySession;
-
-    try {
-      final dashRes = await _client
-          .post(
-            Uri.parse(ApiConstants.getDashboard),
-            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {'emp_id': targetEmpId, 'company_id': companyId},
-          )
-          .timeout(const Duration(seconds: 20));
-      if (dashRes.statusCode == 200) {
-        final cleanDash = dashRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-        final dashJson = jsonDecode(cleanDash);
-        if (dashJson is Map<String, dynamic> && dashJson['data'] is Map<String, dynamic>) {
-          final data = dashJson['data'] as Map<String, dynamic>;
-          if (data['employee'] is Map<String, dynamic>) {
-            final emp = data['employee'] as Map<String, dynamic>;
-            employee = AttendanceEmployee(
-              empId: targetEmpId,
-              name: (emp['full_name'] ?? prefs.getString('full_name') ?? 'Staff Member').toString(),
-              designation: (emp['job_title'] ?? 'Employee').toString(),
-              department: (emp['department'] ?? 'General').toString(),
-              role: (emp['role'] ?? emp['job_title'] ?? 'Employee').toString(),
-              joiningDate: emp['joining_date']?.toString(),
-            );
-          }
-          if (data['today'] is Map<String, dynamic>) {
-            todaySession = _sessionFromDashboardToday(
-              data['today'] as Map<String, dynamic>,
-              records,
-            );
-          }
-        }
-      }
-    } catch (_) {}
-
-    String? resolvedJoiningDate = _normalizeIsoDate(
-      employee?.joiningDate,
-    );
-
-    if (resolvedJoiningDate == null || resolvedJoiningDate.isEmpty) {
-      try {
-        final profileRes = await _client
-            .post(
-              Uri.parse(ApiConstants.getProfile),
-              headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-              body: {'emp_id': targetEmpId, 'company_id': companyId},
-            )
-            .timeout(const Duration(seconds: 20));
-        if (profileRes.statusCode == 200) {
-          final cleanProfile = profileRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-          final profileJson = jsonDecode(cleanProfile);
-          if (profileJson is Map<String, dynamic> &&
-              profileJson['data'] is Map<String, dynamic>) {
-            final p = profileJson['data'] as Map<String, dynamic>;
-            resolvedJoiningDate = _normalizeIsoDate(
-              (p['joiningDate'] ??
-                      p['joining_date'] ??
-                      p['date_of_joining'] ??
-                      p['created_at'] ??
-                      p['createdAt'])
-                  ?.toString(),
-            );
-            employee ??= AttendanceEmployee(
-              empId: targetEmpId,
-              name: (p['fullName'] ?? p['full_name'] ?? prefs.getString('full_name') ?? 'Staff Member').toString(),
-              designation: (p['jobTitle'] ?? p['job_title'] ?? 'Employee').toString(),
-              department: (p['department'] ?? 'General').toString(),
-              role: (p['role'] ?? p['jobTitle'] ?? 'Employee').toString(),
-              joiningDate: resolvedJoiningDate,
-            );
-          }
-        }
-      } catch (_) {}
-    }
-
-    // If backend has no joiningDate/created_at, infer from earliest attendance record or today
-    // so newly created accounts do not show prior days as Absent.
-    if (resolvedJoiningDate == null || resolvedJoiningDate.isEmpty) {
-      String? earliestIso;
-      for (final r in records) {
-        final parsed = _IstTime.parseDisplayDate(r.date);
-        if (parsed != null) {
-          final iso = '${parsed.year.toString().padLeft(4, '0')}-'
-              '${parsed.month.toString().padLeft(2, '0')}-'
-              '${parsed.day.toString().padLeft(2, '0')}';
-          if (earliestIso == null || iso.compareTo(earliestIso) < 0) {
-            earliestIso = iso;
-          }
-        }
-      }
-      resolvedJoiningDate = earliestIso ?? _IstTime.todayIso();
-    }
-
-    employee ??= AttendanceEmployee(
-      empId: targetEmpId,
-      name: prefs.getString('full_name') ?? 'Staff Member',
-      role: 'Employee',
-      joiningDate: resolvedJoiningDate,
-    );
-
-    return AttendanceResponse(
-      records: records,
-      employee: employee,
-      todaySession: todaySession,
-      joiningDate: resolvedJoiningDate,
-    );
-  }
-
-  String? _normalizeIsoDate(String? raw) {
-    if (raw == null) return null;
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty ||
-        trimmed == 'N/A' ||
-        trimmed == 'null' ||
-        trimmed.startsWith('0000-00-00')) {
-      return null;
-    }
-    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) return trimmed;
-
-    DateTime? parsed = DateTime.tryParse(trimmed) ?? _IstTime.parseDisplayDate(trimmed);
-    if (parsed == null) {
-      for (final fmt in const [
-        'MMM dd, yyyy',
-        'MMMM dd, yyyy',
-        'dd-MM-yyyy',
-        'dd/MM/yyyy',
-        'yyyy/MM/dd',
-      ]) {
-        try {
-          parsed = DateFormat(fmt).parseStrict(trimmed);
-          break;
-        } catch (_) {}
-      }
-    }
-    if (parsed == null) return null;
-    return '${parsed.year.toString().padLeft(4, '0')}-'
-        '${parsed.month.toString().padLeft(2, '0')}-'
-        '${parsed.day.toString().padLeft(2, '0')}';
-  }
-
-  AttendanceRecord _recordFromPhpRow(Map<String, dynamic> row) {
-    final rawIn = (row['check_in_time'] ?? row['punch_in'] ?? row['date'] ?? '').toString();
-    final rawOut = (row['check_out_time'] ?? row['punch_out'] ?? '').toString();
-    final breakMins = int.tryParse((row['break_minutes'] ?? row['total_break'] ?? 0).toString()) ?? 0;
-
-    final parsedIn = DateTime.tryParse(rawIn);
-    final parsedOut = rawOut.isNotEmpty ? DateTime.tryParse(rawOut) : null;
-
-    final dateStr = parsedIn != null
-        ? _IstTime.formatDisplayDate(parsedIn.year, parsedIn.month, parsedIn.day)
-        : rawIn;
-    final dayStr = parsedIn != null ? DateFormat('EEE').format(parsedIn) : '';
-
-    String workedStr = '—';
-    if (parsedIn != null && parsedOut != null) {
-      final netMins = math.max(0, parsedOut.difference(parsedIn).inMinutes - breakMins);
-      workedStr = '${(netMins ~/ 60).toString().padLeft(2, '0')}h ${(netMins % 60).toString().padLeft(2, '0')}m';
-    } else if (parsedIn != null) {
-      workedStr = 'In Session';
-    }
-
-    final checkInStr = parsedIn != null ? DateFormat('hh:mm a').format(parsedIn) : '—';
-    final checkOutStr = parsedOut != null ? DateFormat('hh:mm a').format(parsedOut) : '—';
-
-    final rawStatus = (row['status'] ?? 'Present').toString().trim();
-    final mode = (row['work_mode'] ?? row['mode'] ?? 'Office').toString();
-    final lowerStatus = rawStatus.toLowerCase();
-    final String normalizedStatus;
-    if (lowerStatus == 'checked in' ||
-        lowerStatus == 'checked_in' ||
-        lowerStatus == 'checked out' ||
-        lowerStatus == 'checked_out' ||
-        lowerStatus == 'on break' ||
-        lowerStatus == 'on_break') {
-      normalizedStatus = mode == 'Remote' ? 'WFH' : 'Present';
-    } else {
-      normalizedStatus = rawStatus;
-    }
-
-    return AttendanceRecord(
-      id: row['id']?.toString(),
-      date: dateStr,
-      day: dayStr,
-      status: normalizedStatus,
-      checkIn: checkInStr,
-      checkOut: checkOutStr,
-      worked: workedStr,
-      breakDur: '${breakMins}m',
-      mode: mode,
-      faceVerified: row['face_verified'] == 1 || row['face_verified'] == true,
-      locationVerified: (row['location_verified'] ?? 'Office Geofence').toString(),
-    );
-  }
-
-  WorkSession _sessionFromDashboardToday(
-    Map<String, dynamic> today,
-    List<AttendanceRecord> records,
-  ) {
-    final statusStr = (today['status'] ?? '').toString();
-    final state = switch (statusStr) {
-      'Checked In' => AttendanceSessionState.working,
-      'On Break' => AttendanceSessionState.onBreak,
-      'Checked Out' => AttendanceSessionState.completed,
-      _ => AttendanceSessionState.notCheckedIn,
-    };
-
-    final breakMins = int.tryParse((today['break_minutes'] ?? 0).toString()) ?? 0;
-    final rawCheckIn = today['check_in_time']?.toString();
-    final checkInDt = rawCheckIn != null ? DateTime.tryParse(rawCheckIn) : null;
-
-    final rawBreakStart = (today['break_start_time'] ?? today['breakStartTime'])?.toString();
-    final breakStartDt = rawBreakStart != null ? DateTime.tryParse(rawBreakStart) : null;
-
-    int currentBreakSec = 0;
-    if (state == AttendanceSessionState.onBreak && breakStartDt != null) {
-      currentBreakSec = math.max(0, DateTime.now().difference(breakStartDt).inSeconds);
-    }
-
-    int netWorkSec = 0;
-    if (checkInDt != null &&
-        (state == AttendanceSessionState.working || state == AttendanceSessionState.onBreak)) {
-      netWorkSec = math.max(
-        0,
-        DateTime.now().difference(checkInDt).inSeconds - (breakMins * 60) - currentBreakSec,
-      );
-    }
-
-    return WorkSession(
-      state: state,
-      netWorkSeconds: netWorkSec,
-      totalBreakSeconds: breakMins * 60,
-      currentBreakSeconds: currentBreakSec,
-      checkInTimestamp: checkInDt,
-      breakStartTimestamp: breakStartDt,
-      workMode: (today['work_mode'] ?? 'Office').toString(),
-    );
+    final cleanBody = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final decoded = jsonDecode(cleanBody);
+    return AttendanceResponse.fromJson(decoded);
   }
 
   @override
   Future<WorkSession> fetchSessionStatus() async {
     final token = await _resolveToken();
-    if (token != null && token.isNotEmpty) {
-      final uri = Uri.parse('${_normalizedBase}api/attendance/session-status');
-      final res = await _client.get(uri, headers: _bearerHeaders(token));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        _throwForStatus(res);
-      }
-
-      final decoded = jsonDecode(res.body);
-      if (decoded is Map<String, dynamic>) {
-        final sessionMap = decoded['session'] is Map<String, dynamic>
-            ? decoded['session'] as Map<String, dynamic>
-            : decoded;
-        return WorkSession.fromJson(sessionMap);
-      }
-      return const WorkSession();
+    if (token == null || token.isEmpty) {
+      throw const AttendanceApiException(
+        'Authentication Error: Please log in again.',
+        statusCode: 401,
+      );
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final empId = prefs.getString('emp_id');
-    final companyId = prefs.getString('company_id') ?? '0';
-    if (empId == null || empId.isEmpty) return const WorkSession();
-
-    final dashRes = await _client
-        .post(
-          Uri.parse(ApiConstants.getDashboard),
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {'emp_id': empId, 'company_id': companyId},
-        )
+    final uri = Uri.parse('${_normalizedBase}attendance/today-status');
+    final res = await _client
+        .get(uri, headers: _bearerHeaders(token))
         .timeout(const Duration(seconds: 20));
-    if (dashRes.statusCode != 200) return const WorkSession();
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwForStatus(res);
+    }
 
-    final cleanDash = dashRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final dashJson = jsonDecode(cleanDash);
-    if (dashJson is Map<String, dynamic> && dashJson['data'] is Map<String, dynamic>) {
-      final today = (dashJson['data'] as Map<String, dynamic>)['today'];
-      if (today is Map<String, dynamic>) {
-        return _sessionFromDashboardToday(today, const []);
-      }
+    final cleanBody = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final decoded = jsonDecode(cleanBody);
+    if (decoded is Map<String, dynamic>) {
+      final sessionMap = decoded['session'] is Map<String, dynamic>
+          ? decoded['session'] as Map<String, dynamic>
+          : (decoded['today'] is Map<String, dynamic>
+              ? decoded['today'] as Map<String, dynamic>
+              : (decoded['data'] is Map<String, dynamic>
+                  ? decoded['data'] as Map<String, dynamic>
+                  : decoded));
+      return WorkSession.fromJson(sessionMap);
     }
     return const WorkSession();
   }
@@ -964,7 +686,7 @@ class AttendanceScreen extends StatefulWidget {
     this.employeeId,
     this.currentUser,
     this.repository,
-    this.apiBaseUrl = 'https://www.workack.com/',
+    this.apiBaseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
     this.onUnauthorized,
     this.workSessionCard,
   });

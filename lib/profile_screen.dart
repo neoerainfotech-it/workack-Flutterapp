@@ -160,6 +160,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _fetchProfileData();
   }
 
+  String? _readToken(SharedPreferences prefs) {
+    final raw = prefs.getString(ApiConstants.tokenKey) ??
+        prefs.getString('token') ??
+        prefs.getString('auth_token');
+    return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
+  }
+
+  Map<String, String> _authHeaders(
+    String token, {
+    bool jsonBody = false,
+  }) {
+    return {
+      'Accept': 'application/json',
+      if (jsonBody) 'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
   Future<void> _fetchProfileData() async {
     setState(() {
       _isLoading = true;
@@ -168,9 +186,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? loggedInEmpId = prefs.getString('emp_id');
+      final String? token = _readToken(prefs);
+      final String loggedInEmpId = prefs.getString('emp_id') ?? '';
 
-      if (loggedInEmpId == null || loggedInEmpId.isEmpty) {
+      if (token == null) {
         if (!mounted) return;
         setState(() {
           _isLoading = false;
@@ -179,27 +198,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return;
       }
 
-      final Uri requestUri =
-          Uri.parse('${ApiConstants.getProfile}?emp_id=$loggedInEmpId');
-      final response =
-          await http.get(requestUri).timeout(const Duration(seconds: 20));
+      final response = await http
+          .get(Uri.parse(ApiConstants.me), headers: _authHeaders(token))
+          .timeout(const Duration(seconds: 20));
 
       if (!mounted) return;
 
-      if (response.statusCode == 200) {
-        final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-        final Map<String, dynamic> responseData = json.decode(clean);
+      final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+      final dynamic decoded = clean.isNotEmpty ? json.decode(clean) : null;
 
-        if (responseData['status'] == 'success' &&
-            responseData['data'] is Map<String, dynamic>) {
-          final parsed = EmployeeProfileData.fromJson(
-            responseData['data'] as Map<String, dynamic>,
-          );
-          final savedSkills = prefs.getStringList('profile_skills_$loggedInEmpId');
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          decoded is Map<String, dynamic>) {
+        final dynamic userPayload = decoded['user'] is Map<String, dynamic>
+            ? decoded['user']
+            : (decoded['data'] is Map<String, dynamic>
+                ? decoded['data']
+                : decoded);
+
+        if (userPayload is Map<String, dynamic> &&
+            decoded['success'] != false &&
+            decoded['status']?.toString().toLowerCase() != 'error') {
+          final parsed = EmployeeProfileData.fromJson(userPayload);
+          final resolvedEmpId =
+              parsed.empId.isNotEmpty ? parsed.empId : loggedInEmpId;
+          final savedSkills = resolvedEmpId.isNotEmpty
+              ? prefs.getStringList('profile_skills_$resolvedEmpId')
+              : null;
 
           setState(() {
             _profile = EmployeeProfileData(
-              empId: parsed.empId.isNotEmpty ? parsed.empId : loggedInEmpId,
+              empId: resolvedEmpId,
               name: parsed.name.isNotEmpty
                   ? parsed.name
                   : (prefs.getString('full_name') ?? 'Employee'),
@@ -224,14 +253,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         } else {
           setState(() {
             _isLoading = false;
-            _errorMsg = responseData['message']?.toString() ??
+            _errorMsg = decoded['message']?.toString() ??
                 'Failed to load profile data.';
           });
         }
       } else {
+        final msg = decoded is Map
+            ? (decoded['message'] ?? decoded['error'])?.toString()
+            : null;
         setState(() {
           _isLoading = false;
-          _errorMsg = 'Server error (${response.statusCode})';
+          _errorMsg = (msg != null && msg.isNotEmpty)
+              ? msg
+              : 'Server error (${response.statusCode})';
         });
       }
     } on TimeoutException {
@@ -249,6 +283,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<http.Response> _sendProfileUpdate({
+    required String token,
+    required Map<String, dynamic> payload,
+  }) async {
+    final uri = Uri.parse(ApiConstants.updateProfile);
+    final headers = _authHeaders(token, jsonBody: true);
+    final body = jsonEncode(payload);
+
+    var response = await http
+        .put(uri, headers: headers, body: body)
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      response = await http
+          .patch(uri, headers: headers, body: body)
+          .timeout(const Duration(seconds: 15));
+    }
+    return response;
+  }
+
   Future<void> _saveProfileUpdate({
     required String name,
     required String email,
@@ -257,32 +310,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required String emergencyContact,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    final String companyId = prefs.getString('company_id') ?? '0';
-    final String empId =
-        _profile.empId.isNotEmpty ? _profile.empId : (prefs.getString('emp_id') ?? '');
+    final String? token = _readToken(prefs);
+    if (token == null) {
+      throw Exception('Session expired. Please log in again.');
+    }
 
-    final response = await http
-        .post(
-          Uri.parse(ApiConstants.updateProfile),
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {
-            'emp_id': empId,
-            'company_id': companyId,
-            'full_name': name,
-            'personal_email': email,
-            'phone_number': phone,
-            'emergency_contact': emergencyContact,
-            'residential_address': location,
-            'skills': jsonEncode(_profile.skills),
-          },
-        )
-        .timeout(const Duration(seconds: 15));
+    final response = await _sendProfileUpdate(
+      token: token,
+      payload: {
+        'name': name,
+        'phone': phone,
+        'location': location,
+        'skills': _profile.skills,
+      },
+    );
 
     if (!mounted) return;
     final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final Map<String, dynamic> responseData = json.decode(clean);
+    final dynamic decoded = clean.isNotEmpty ? json.decode(clean) : null;
+    final Map<String, dynamic> responseData =
+        decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
 
-    if (response.statusCode == 200 && responseData['status'] == 'success') {
+    if (response.statusCode >= 200 &&
+        response.statusCode < 300 &&
+        responseData['success'] != false &&
+        responseData['status']?.toString().toLowerCase() != 'error') {
       await prefs.setString('full_name', name);
       setState(() {
         _successMsg = 'Profile updated successfully!';
@@ -330,24 +382,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await prefs.setStringList('profile_skills_$empId', updated);
     }
 
+    final token = _readToken(prefs);
+    if (token == null) return;
+
     try {
-      await http
-          .post(
-            Uri.parse(ApiConstants.updateProfile),
-            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {
-              'emp_id': empId,
-              'company_id': prefs.getString('company_id') ?? '0',
-              'personal_email': _profile.personalEmail.isNotEmpty
-                  ? _profile.personalEmail
-                  : _profile.email,
-              'phone_number': _profile.phone,
-              'emergency_contact': _profile.emergencyContact,
-              'residential_address': _profile.location,
-              'skills': jsonEncode(updated),
-            },
-          )
-          .timeout(const Duration(seconds: 12));
+      await _sendProfileUpdate(
+        token: token,
+        payload: {
+          'name': _profile.name,
+          'phone': _profile.phone,
+          'location': _profile.location,
+          'skills': updated,
+        },
+      );
     } catch (_) {}
   }
 
@@ -444,6 +491,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onPressed: () async {
               final prefs = await SharedPreferences.getInstance();
               await prefs.setBool('isLoggedIn', false);
+              await prefs.remove(ApiConstants.tokenKey);
+              await prefs.remove('token');
+              await prefs.remove('auth_token');
               if (!mounted) return;
               Navigator.of(context).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -1457,21 +1507,51 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
     });
 
     try {
-      final res = await http
-          .post(
-            Uri.parse(ApiConstants.updatePassword),
-            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {
-              'employee_id': widget.empId,
-              'current_password': _currentCtrl.text,
-              'new_password': _newCtrl.text,
-            },
-          )
+      final prefs = await SharedPreferences.getInstance();
+      final token = (prefs.getString(ApiConstants.tokenKey) ??
+              prefs.getString('token') ??
+              prefs.getString('auth_token') ??
+              '')
+          .trim();
+      if (token.isEmpty) {
+        setState(() {
+          _saving = false;
+          _err = 'Session expired. Please log in again.';
+        });
+        return;
+      }
+
+      final uri = Uri.parse(ApiConstants.changePassword);
+      final headers = {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      };
+      final payload = jsonEncode({
+        'currentPassword': _currentCtrl.text,
+        'newPassword': _newCtrl.text,
+        'confirmPassword': _confirmCtrl.text,
+      });
+
+      var res = await http
+          .post(uri, headers: headers, body: payload)
           .timeout(const Duration(seconds: 12));
+      if (res.statusCode == 404 || res.statusCode == 405) {
+        res = await http
+            .put(uri, headers: headers, body: payload)
+            .timeout(const Duration(seconds: 12));
+      }
 
       if (!mounted) return;
-      final data = jsonDecode(res.body.trim().replaceFirst(RegExp(r'^\ufeff'), ''));
-      if (res.statusCode == 200 && data['status'] == 'success') {
+      final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+      final dynamic decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+      final Map<String, dynamic> data =
+          decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+
+      if (res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          data['success'] != false &&
+          data['status']?.toString().toLowerCase() != 'error') {
         Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1482,7 +1562,8 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
       } else {
         setState(() {
           _saving = false;
-          _err = data['message']?.toString() ?? 'Failed to update password.';
+          _err = (data['message'] ?? data['error'])?.toString() ??
+              'Failed to update password.';
         });
       }
     } catch (e) {

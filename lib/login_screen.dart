@@ -156,73 +156,114 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       
       try {
         final response = await http.post(
-          Uri.parse(ApiConstants.login), 
-          body: {
-            "email": _emailController.text.trim(),
-            "password": _passwordController.text,
+          Uri.parse(ApiConstants.login),
+          headers: const {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
           },
-        ).timeout(const Duration(seconds: 10));
+          body: jsonEncode({
+            'email': _emailController.text.trim(),
+            'password': _passwordController.text,
+          }),
+        ).timeout(const Duration(seconds: 15));
 
-        if (!mounted) return; 
+        if (!mounted) return;
 
-        if (response.statusCode == 200) {
-          final Map<String, dynamic> responseData = jsonDecode(response.body);
-
-          if (responseData['status'] == 'success') {
-            final userData = responseData['data'];
-            
-            // Save local application preferences baseline
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setBool('isLoggedIn', true);
-            await prefs.setString('emp_id', userData['empId']?.toString() ?? ''); 
-            await prefs.setString('full_name', userData['fullName']?.toString() ?? '');
-            await prefs.setString('company_id', userData['company_id']?.toString() ?? '');
-
-            // Biometric initialization choice sequence
-            if (!isBiometricLogin && _canCheckBiometrics) {
-              if (!mounted) return;
-
-              bool? wantsBiometrics = await showDialog<bool>(
-                context: context, 
-                barrierDismissible: false,
-                builder: (dialogContext) => AlertDialog(
-                  title: Text("Enable Fast Login?", style: GoogleFonts.inter(fontWeight: FontWeight.bold)),
-                  content: Text("Use Fingerprint or Face ID for future logins?", style: GoogleFonts.inter()),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text("No")),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: kPrimaryGreen),
-                      onPressed: () => Navigator.pop(dialogContext, true), 
-                      child: const Text("Enable", style: TextStyle(color: Colors.white))
-                    ),
-                  ],
-                ),
-              );
-
-              if (!mounted) return;
-
-              if (wantsBiometrics == true) {
-                await secureStorage.write(key: 'saved_email', value: _emailController.text.trim());
-                await secureStorage.write(key: 'saved_password', value: _passwordController.text);
-              }
+        Map<String, dynamic>? responseData;
+        final cleanBody =
+            response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        if (cleanBody.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(cleanBody);
+            if (decoded is Map<String, dynamic>) {
+              responseData = decoded;
             }
+          } catch (_) {}
+        }
 
-            // 🟢 CRITICAL SYNC: Ensure permissions are fully granted right before structural screen swaps
-            await _ensureAppPermissions();
+        if (response.statusCode >= 200 &&
+            response.statusCode < 300 &&
+            responseData != null &&
+            responseData['success'] == true) {
+          final token = responseData['token']?.toString() ?? '';
+          final rawUser = responseData['user'];
+          final Map<String, dynamic> user = rawUser is Map<String, dynamic>
+              ? rawUser
+              : <String, dynamic>{};
 
-            // Removed: await _ensureAppPermissions(); // No longer needed here!
+          // Save local application preferences baseline
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool('isLoggedIn', true);
+          await prefs.setString(ApiConstants.tokenKey, token);
+          await prefs.setString('user_id', user['id']?.toString() ?? '');
+          await prefs.setString(
+            'emp_id',
+            user['employeeId']?.toString() ?? user['id']?.toString() ?? '',
+          );
+          await prefs.setString('full_name', user['name']?.toString() ?? '');
+          await prefs.setString(
+            'company_id',
+            user['companyId']?.toString() ?? '',
+          );
+          await prefs.setString(
+            'role_name',
+            user['roleName']?.toString() ??
+                user['role']?.toString() ??
+                'Employee',
+          );
+
+          // Biometric initialization choice sequence
+          if (!isBiometricLogin && _canCheckBiometrics) {
+            if (!mounted) return;
+
+            bool? wantsBiometrics = await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              builder: (dialogContext) => AlertDialog(
+                title: Text("Enable Fast Login?", style: GoogleFonts.inter(fontWeight: FontWeight.bold)),
+                content: Text("Use Fingerprint or Face ID for future logins?", style: GoogleFonts.inter()),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text("No")),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: kPrimaryGreen),
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text("Enable", style: TextStyle(color: Colors.white))
+                  ),
+                ],
+              ),
+            );
 
             if (!mounted) return;
-            // 🟢 REDIRECT ROUTE CHANGE: Send users to the beautifully isolated Permission Screen first
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(builder: (_) => const PermissionScreen()),
-            );
-          } else {
-            _showErrorSnackBar(responseData['message'] ?? 'Login failed.');
+
+            if (wantsBiometrics == true) {
+              await secureStorage.write(key: 'saved_email', value: _emailController.text.trim());
+              await secureStorage.write(key: 'saved_password', value: _passwordController.text);
+            }
           }
+
+          // 🟢 CRITICAL SYNC: Ensure permissions are fully granted right before structural screen swaps
+          await _ensureAppPermissions();
+
+          if (!mounted) return;
+          // 🟢 REDIRECT ROUTE CHANGE: Send users to the beautifully isolated Permission Screen first
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (_) => const PermissionScreen()),
+          );
+        } else if (response.statusCode == 401 || response.statusCode == 403) {
+          final serverMessage = responseData?['message']?.toString().trim();
+          _showErrorSnackBar(
+            (serverMessage != null && serverMessage.isNotEmpty)
+                ? serverMessage
+                : 'Invalid credentials or unauthorized access.',
+          );
         } else {
-          _showErrorSnackBar('Server error: ${response.statusCode}');
+          final serverMessage = responseData?['message']?.toString().trim();
+          _showErrorSnackBar(
+            (serverMessage != null && serverMessage.isNotEmpty)
+                ? serverMessage
+                : 'Server error: ${response.statusCode}',
+          );
         }
       } catch (e) {
         if (!mounted) return;

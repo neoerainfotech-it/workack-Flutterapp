@@ -180,6 +180,8 @@ class LeaveDashboardData {
 abstract class LeaveRepository {
   Future<LeaveDashboardData> getMyLeaves();
 
+  Future<List<String>> getAvailableLeaveTypes();
+
   Future<void> submitLeaveRequest({
     required String leaveType,
     required DateTime startDate,
@@ -196,60 +198,226 @@ class HttpLeaveRepository implements LeaveRepository {
 
   HttpLeaveRepository({http.Client? client}) : _client = client ?? http.Client();
 
-  @override
-  Future<LeaveDashboardData> getMyLeaves() async {
+  Future<({String token, String savedName, String savedRole})> _readAuth() async {
     final prefs = await SharedPreferences.getInstance();
-    final empId = prefs.getString('emp_id');
-    final companyId = prefs.getString('company_id') ?? '0';
-    final savedName = prefs.getString('full_name') ?? 'User';
-
-    if (empId == null || empId.isEmpty) {
+    final token = (prefs.getString(ApiConstants.tokenKey) ??
+            prefs.getString('token') ??
+            prefs.getString('auth_token') ??
+            '')
+        .trim();
+    if (token.isEmpty) {
       throw Exception('Session expired. Please log in again.');
     }
+    return (
+      token: token,
+      savedName: prefs.getString('full_name') ?? 'User',
+      savedRole: prefs.getString('role_name') ?? 'Employee',
+    );
+  }
 
-    final historyRes = await _client
-        .post(
-          Uri.parse(ApiConstants.getLeaveHistory),
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {'emp_id': empId},
-        )
-        .timeout(const Duration(seconds: 20));
+  Map<String, String> _headers(String token, {bool jsonBody = false}) {
+    return {
+      'Accept': 'application/json',
+      if (jsonBody) 'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
 
-    if (historyRes.statusCode != 200) {
-      throw Exception('Server error (${historyRes.statusCode}) while loading leaves.');
+  dynamic _decodeBody(http.Response res, String actionLabel) {
+    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    dynamic decoded;
+    if (clean.isNotEmpty) {
+      try {
+        decoded = jsonDecode(clean);
+      } catch (_) {}
     }
 
-    final cleanHistory = historyRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final historyJson = jsonDecode(cleanHistory);
-    if (historyJson is! Map<String, dynamic> || historyJson['status'] != 'success') {
-      final msg = (historyJson is Map ? historyJson['message'] : null)?.toString();
-      throw Exception(msg ?? 'Failed to load leave history.');
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      String? msg;
+      if (decoded is Map) {
+        final rawMsg = decoded['message'];
+        if (rawMsg != null && rawMsg.toString().trim().isNotEmpty) {
+          msg = rawMsg.toString().trim();
+        } else if (decoded['error'] is Map &&
+            decoded['error']['message'] != null) {
+          msg = decoded['error']['message'].toString().trim();
+        } else if (decoded['error'] != null &&
+            decoded['error'].toString().trim().isNotEmpty) {
+          msg = decoded['error'].toString().trim();
+        } else if (decoded['errors'] is List &&
+            (decoded['errors'] as List).isNotEmpty) {
+          msg = (decoded['errors'] as List)
+              .map((e) => e is Map ? (e['message'] ?? e['msg'] ?? e).toString() : e.toString())
+              .join(', ')
+              .trim();
+        }
+      }
+      throw Exception(
+        (msg != null && msg.isNotEmpty)
+            ? msg
+            : 'Server error (${res.statusCode}) while $actionLabel.',
+      );
     }
 
-    final rawList = (historyJson['data'] as List<dynamic>? ?? []);
-    final requests = rawList
-        .whereType<Map<String, dynamic>>()
-        .map(LeaveRequestModel.fromJson)
-        .toList()
-      ..sort((a, b) {
-        final da = a.startDateRaw ?? DateTime(1970);
-        final db = b.startDateRaw ?? DateTime(1970);
-        return db.compareTo(da);
+    if (decoded is Map &&
+        (decoded['success'] == false ||
+            decoded['status']?.toString().toLowerCase() == 'error')) {
+      final msg = (decoded['message'] ?? decoded['error'])?.toString().trim();
+      throw Exception(
+        (msg != null && msg.isNotEmpty) ? msg : 'Failed while $actionLabel.',
+      );
+    }
+
+    return decoded;
+  }
+
+  bool _isActivePolicy(Map<String, dynamic> item) {
+    final activeFlag = item['isActive'] ?? item['is_active'];
+    if (activeFlag == false ||
+        activeFlag == 0 ||
+        activeFlag?.toString() == '0' ||
+        activeFlag?.toString().toLowerCase() == 'false') {
+      return false;
+    }
+    final status = item['status']?.toString().trim().toLowerCase();
+    if (status == 'inactive' || status == 'disabled' || status == 'archived') {
+      return false;
+    }
+    return true;
+  }
+
+  List<String> _parseLeaveTypesPayload(dynamic decoded) {
+    final types = <String>[];
+    void addUnique(String value) {
+      final trimmed = value.trim();
+      if (trimmed.isNotEmpty && !types.contains(trimmed)) {
+        types.add(trimmed);
+      }
+    }
+
+    dynamic raw = decoded;
+    if (decoded is Map<String, dynamic>) {
+      raw = decoded['policies'] ??
+          decoded['balances'] ??
+          decoded['types'] ??
+          decoded['data'] ??
+          decoded;
+    }
+
+    if (raw is List) {
+      for (final item in raw.whereType<Map<String, dynamic>>()) {
+        if (!_isActivePolicy(item)) continue;
+        final type = (item['leaveType'] ??
+                item['leave_type'] ??
+                item['type'] ??
+                item['name'] ??
+                '')
+            .toString();
+        addUnique(type);
+      }
+    } else if (raw is Map<String, dynamic>) {
+      raw.forEach((key, val) {
+        if (val is Map<String, dynamic>) {
+          if (_isActivePolicy(val)) {
+            final explicitType =
+                (val['leaveType'] ?? val['leave_type'] ?? key).toString();
+            addUnique(explicitType);
+          }
+        }
       });
+    }
 
-    final int allocatedLeaves =
-        int.tryParse((historyJson['allocated_leaves'] ?? 12).toString()) ?? 12;
+    return types;
+  }
 
-    // Build balances from backend map if provided, otherwise derive from real DB requests
+  @override
+  Future<List<String>> getAvailableLeaveTypes() async {
+    final auth = await _readAuth();
+    final hdrs = _headers(auth.token);
+
+    final responses = await Future.wait([
+      _client
+          .get(Uri.parse('${ApiConstants.leaves}/balances/my'), headers: hdrs)
+          .timeout(const Duration(seconds: 15))
+          .catchError((_) => http.Response('', 500)),
+      _client
+          .get(Uri.parse('${ApiConstants.leaves}/policies'), headers: hdrs)
+          .timeout(const Duration(seconds: 15))
+          .catchError((_) => http.Response('', 500)),
+    ]);
+
+    final merged = <String>[];
+    for (final res in responses) {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        if (clean.isEmpty) continue;
+        try {
+          final parsed = _parseLeaveTypesPayload(jsonDecode(clean));
+          for (final t in parsed) {
+            if (!merged.contains(t)) merged.add(t);
+          }
+        } catch (_) {}
+      }
+    }
+    return merged;
+  }
+
+  List<LeaveBalance> _parseBalancesPayload(dynamic decoded) {
     final List<LeaveBalance> balances = [];
-    if (historyJson['balances'] is Map<String, dynamic>) {
-      final bMap = historyJson['balances'] as Map<String, dynamic>;
-      bMap.forEach((type, raw) {
+
+    dynamic rawBalances = decoded;
+    if (decoded is Map<String, dynamic>) {
+      rawBalances = decoded['balances'] ??
+          decoded['policies'] ??
+          decoded['data'] ??
+          decoded;
+    }
+
+    if (rawBalances is List) {
+      for (final item in rawBalances.whereType<Map<String, dynamic>>()) {
+        if (!_isActivePolicy(item)) continue;
+        final type = (item['leaveType'] ??
+                item['leave_type'] ??
+                item['type'] ??
+                item['name'] ??
+                '')
+            .toString()
+            .trim();
+        if (type.isEmpty) continue;
+        final total = int.tryParse(
+                (item['total'] ?? item['allocated'] ?? item['days'] ?? item['quota'] ?? 0)
+                    .toString()) ??
+            0;
+        final used = int.tryParse(
+                (item['used'] ?? item['taken'] ?? 0).toString()) ??
+            0;
+        final pending = int.tryParse(
+                (item['pending'] ?? 0).toString()) ??
+            0;
+        final available = int.tryParse(
+                (item['available'] ?? item['remaining'] ?? item['balance'] ?? '')
+                    .toString()) ??
+            math.max(0, total - used);
+
+        balances.add(LeaveBalance(
+          type: type,
+          total: total,
+          used: used,
+          available: available,
+          pending: pending,
+        ));
+      }
+    } else if (rawBalances is Map<String, dynamic>) {
+      rawBalances.forEach((type, raw) {
         if (raw is Map<String, dynamic>) {
-          final total = (raw['total'] as num?)?.toInt() ?? 0;
-          final used = (raw['used'] as num?)?.toInt() ?? 0;
-          final pending = (raw['pending'] as num?)?.toInt() ?? 0;
-          final available = (raw['available'] as num?)?.toInt() ?? math.max(0, total - used);
+          final total =
+              int.tryParse((raw['total'] ?? raw['allocated'] ?? 0).toString()) ??
+                  0;
+          final used = int.tryParse((raw['used'] ?? 0).toString()) ?? 0;
+          final pending = int.tryParse((raw['pending'] ?? 0).toString()) ?? 0;
+          final available = int.tryParse(
+                  (raw['available'] ?? raw['remaining'] ?? '').toString()) ??
+              math.max(0, total - used);
           balances.add(LeaveBalance(
             type: type,
             total: total,
@@ -259,34 +427,105 @@ class HttpLeaveRepository implements LeaveRepository {
           ));
         }
       });
-    } else {
-      balances.addAll(_deriveBalancesFromRequests(requests, allocatedLeaves));
     }
 
-    LeaveUserProfile userProfile = LeaveUserProfile(name: savedName);
+    return balances;
+  }
+
+  @override
+  Future<LeaveDashboardData> getMyLeaves() async {
+    final auth = await _readAuth();
+    final hdrs = _headers(auth.token);
+
+    final historyRes = await _client
+        .get(Uri.parse('${ApiConstants.leaves}/my'), headers: hdrs)
+        .timeout(const Duration(seconds: 20));
+
+    final historyJson = _decodeBody(historyRes, 'loading leaves');
+    final rawList = historyJson is List
+        ? historyJson
+        : (historyJson is Map<String, dynamic>
+            ? (historyJson['leaves'] ??
+                historyJson['requests'] ??
+                historyJson['data'] ??
+                const [])
+            : const []);
+
+    final requests = (rawList is List ? rawList : const [])
+        .whereType<Map<String, dynamic>>()
+        .map(LeaveRequestModel.fromJson)
+        .toList()
+      ..sort((a, b) {
+        final da = a.startDateRaw ?? DateTime(1970);
+        final db = b.startDateRaw ?? DateTime(1970);
+        return db.compareTo(da);
+      });
+
+    final int allocatedLeaves = historyJson is Map<String, dynamic>
+        ? (int.tryParse(
+                (historyJson['allocated_leaves'] ??
+                        historyJson['allocatedLeaves'] ??
+                        12)
+                    .toString()) ??
+            12)
+        : 12;
+
+    List<LeaveBalance> balances = [];
+    try {
+      var balRes = await _client
+          .get(Uri.parse('${ApiConstants.leaves}/balances/my'), headers: hdrs)
+          .timeout(const Duration(seconds: 15));
+      if (balRes.statusCode < 200 || balRes.statusCode >= 300) {
+        balRes = await _client
+            .get(Uri.parse('${ApiConstants.leaves}/policies'), headers: hdrs)
+            .timeout(const Duration(seconds: 15));
+      }
+      if (balRes.statusCode >= 200 && balRes.statusCode < 300) {
+        final cleanBal =
+            balRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        if (cleanBal.isNotEmpty) {
+          balances = _parseBalancesPayload(jsonDecode(cleanBal));
+        }
+      }
+    } catch (_) {}
+
+    if (balances.isEmpty && historyJson is Map<String, dynamic>) {
+      balances = _parseBalancesPayload(historyJson);
+    }
+    if (balances.isEmpty) {
+      balances = _deriveBalancesFromRequests(requests, allocatedLeaves);
+    }
+
+    LeaveUserProfile userProfile = LeaveUserProfile(
+      name: auth.savedName,
+      roleName: auth.savedRole,
+    );
     String? joiningDate;
 
     try {
-      final profileRes = await _client
-          .post(
-            Uri.parse(ApiConstants.getProfile),
-            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {'emp_id': empId, 'company_id': companyId},
-          )
+      final meRes = await _client
+          .get(Uri.parse(ApiConstants.me), headers: hdrs)
           .timeout(const Duration(seconds: 15));
-
-      if (profileRes.statusCode == 200) {
-        final cleanProfile = profileRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-        final profileJson = jsonDecode(cleanProfile);
-        if (profileJson is Map<String, dynamic> &&
-            profileJson['data'] is Map<String, dynamic>) {
-          final p = profileJson['data'] as Map<String, dynamic>;
-          joiningDate = (p['joiningDate'] ?? p['joining_date'] ?? p['date_of_joining'])?.toString();
+      if (meRes.statusCode >= 200 && meRes.statusCode < 300) {
+        final cleanMe = meRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        final decodedMe = jsonDecode(cleanMe);
+        if (decodedMe is Map<String, dynamic>) {
+          final u = decodedMe['user'] is Map<String, dynamic>
+              ? decodedMe['user'] as Map<String, dynamic>
+              : (decodedMe['data'] is Map<String, dynamic>
+                  ? decodedMe['data'] as Map<String, dynamic>
+                  : decodedMe);
+          joiningDate = (u['joiningDate'] ??
+                  u['joining_date'] ??
+                  u['date_of_joining'])
+              ?.toString();
           userProfile = LeaveUserProfile(
-            name: (p['fullName'] ?? p['full_name'] ?? savedName).toString(),
-            title: (p['jobTitle'] ?? p['job_title'] ?? 'Employee').toString(),
-            department: (p['department'] ?? 'Operations').toString(),
-            roleName: (p['role'] ?? p['jobTitle'] ?? 'Employee').toString(),
+            name: (u['name'] ?? u['fullName'] ?? u['full_name'] ?? auth.savedName)
+                .toString(),
+            title: (u['designation'] ?? u['jobTitle'] ?? u['job_title'] ?? 'Employee')
+                .toString(),
+            department: (u['department'] ?? 'Operations').toString(),
+            roleName: (u['roleName'] ?? u['role'] ?? auth.savedRole).toString(),
             joiningDate: joiningDate,
           );
         }
@@ -357,65 +596,37 @@ class HttpLeaveRepository implements LeaveRepository {
     required int totalDays,
     required String reason,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final empId = prefs.getString('emp_id');
-    if (empId == null || empId.isEmpty) {
-      throw Exception('Session expired. Please log in again.');
-    }
+    final auth = await _readAuth();
 
     final res = await _client
         .post(
-          Uri.parse(ApiConstants.applyLeave),
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {
-            'emp_id': empId,
-            'leave_type': leaveType,
-            'start_date': DateFormat('yyyy-MM-dd').format(startDate),
-            'end_date': DateFormat('yyyy-MM-dd').format(endDate),
-            'total_days': totalDays.toString(),
+          Uri.parse(ApiConstants.leaves),
+          headers: _headers(auth.token, jsonBody: true),
+          body: jsonEncode({
+            'leaveType': leaveType,
+            'startDate': DateFormat('yyyy-MM-dd').format(startDate),
+            'endDate': DateFormat('yyyy-MM-dd').format(endDate),
+            'totalDays': totalDays,
             'reason': reason,
-          },
+          }),
         )
         .timeout(const Duration(seconds: 15));
 
-    if (res.statusCode != 200) {
-      throw Exception('Server error (${res.statusCode}). Please try again.');
-    }
-
-    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final data = jsonDecode(clean);
-    if (data is! Map || data['status'] != 'success') {
-      throw Exception((data is Map ? data['message'] : null)?.toString() ??
-          'Failed to submit leave request.');
-    }
+    _decodeBody(res, 'submitting leave request');
   }
 
   @override
   Future<void> cancelLeaveRequest(String requestId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final empId = prefs.getString('emp_id');
-    if (empId == null || empId.isEmpty) {
-      throw Exception('Session expired. Please log in again.');
-    }
+    final auth = await _readAuth();
 
     final res = await _client
-        .post(
-          Uri.parse('${ApiConstants.baseUrl}cancel_leave.php'),
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {'emp_id': empId, 'leave_id': requestId, 'id': requestId},
+        .patch(
+          Uri.parse('${ApiConstants.leaves}/$requestId/cancel'),
+          headers: _headers(auth.token),
         )
         .timeout(const Duration(seconds: 15));
 
-    if (res.statusCode != 200) {
-      throw Exception('Cancel endpoint unavailable (${res.statusCode}).');
-    }
-
-    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final data = jsonDecode(clean);
-    if (data is! Map || data['status'] != 'success') {
-      throw Exception((data is Map ? data['message'] : null)?.toString() ??
-          'Failed to cancel leave request.');
-    }
+    _decodeBody(res, 'cancelling leave request');
   }
 }
 
@@ -607,6 +818,11 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
   }
 
   Future<void> _openApplyLeaveModal() async {
+    final preloadedTypes = _balances
+        .map((b) => b.type.trim())
+        .where((t) => t.isNotEmpty && t != 'Annual Leave Pool')
+        .toList();
+
     final submitted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -614,6 +830,7 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
       builder: (_) => _ApplyLeaveModalSheet(
         repository: _repo,
         joiningDate: _joiningDate,
+        initialLeaveTypes: preloadedTypes,
       ),
     );
     if (submitted == true && mounted) {
@@ -1836,10 +2053,12 @@ class _LeaveRequestTile extends StatelessWidget {
 class _ApplyLeaveModalSheet extends StatefulWidget {
   final LeaveRepository repository;
   final String? joiningDate;
+  final List<String> initialLeaveTypes;
 
   const _ApplyLeaveModalSheet({
     required this.repository,
     this.joiningDate,
+    this.initialLeaveTypes = const [],
   });
 
   @override
@@ -1847,21 +2066,52 @@ class _ApplyLeaveModalSheet extends StatefulWidget {
 }
 
 class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
-  final _formKey = GlobalKey<FormState>();
-  final _reasonCtrl = TextEditingController();
-
-  String _leaveType = 'Casual Leave';
-  DateTime? _startDate;
-  DateTime? _endDate;
-  bool _submitting = false;
-  String? _error;
-
-  static const _types = [
+  static const List<String> _fallbackTypes = [
     'Casual Leave',
     'Sick Leave',
     'Earned Leave',
     'Unpaid Leave',
   ];
+
+  final _formKey = GlobalKey<FormState>();
+  final _reasonCtrl = TextEditingController();
+
+  late List<String> _types;
+  late String _leaveType;
+  DateTime? _startDate;
+  DateTime? _endDate;
+  bool _loadingTypes = true;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _types = widget.initialLeaveTypes.isNotEmpty
+        ? List<String>.from(widget.initialLeaveTypes)
+        : List<String>.from(_fallbackTypes);
+    _leaveType = _types.first;
+    _loadLeaveTypes();
+  }
+
+  Future<void> _loadLeaveTypes() async {
+    try {
+      final fetched = await widget.repository.getAvailableLeaveTypes();
+      if (!mounted) return;
+      if (fetched.isNotEmpty) {
+        setState(() {
+          _types = fetched;
+          if (!_types.contains(_leaveType)) {
+            _leaveType = _types.first;
+          }
+          _loadingTypes = false;
+        });
+        return;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _loadingTypes = false);
+  }
 
   int get _days {
     if (_startDate == null || _endDate == null) return 0;
@@ -1968,9 +2218,20 @@ class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
-                initialValue: _leaveType,
+                key: ValueKey('leave_type_${_leaveType}_${_types.length}'),
+                initialValue: _types.contains(_leaveType) ? _leaveType : null,
                 decoration: InputDecoration(
                   labelText: 'Leave Type',
+                  suffixIcon: _loadingTypes
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : null,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
                 items: _types
@@ -2033,12 +2294,34 @@ class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  style: GoogleFonts.inter(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _LeaveColors.roseText,
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _LeaveColors.roseBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _LeaveColors.roseBorder),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 16,
+                        color: _LeaveColors.roseText,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _LeaveColors.roseText,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],

@@ -3,20 +3,20 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api_constants.dart';
 import 'task_model.dart';
 
 class TaskApiService {
   TaskApiService._();
 
-  static const String baseUrl =
-      'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/tasks';
+  static const String baseUrl = ApiConstants.tasks;
 
   static const Duration _timeout = Duration(seconds: 15);
 
   static Future<({String token, String empId, String companyId, String fullName})>
       _readAuthContext() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('jwt_token') ??
+    final token = (prefs.getString(ApiConstants.tokenKey) ??
             prefs.getString('token') ??
             prefs.getString('auth_token') ??
             prefs.getString('access_token') ??
@@ -105,10 +105,7 @@ class TaskApiService {
 
   static Future<List<TaskItem>> getMyTasks() async {
     final auth = await _readAuthContext();
-    final uri = Uri.parse(baseUrl).replace(queryParameters: {
-      if (auth.empId.isNotEmpty) 'emp_id': auth.empId,
-      if (auth.companyId.isNotEmpty) 'company_id': auth.companyId,
-    });
+    final uri = Uri.parse('$baseUrl/my-tasks');
 
     final response = await http
         .get(uri, headers: _buildHeaders(auth.token))
@@ -130,16 +127,9 @@ class TaskApiService {
     bool clearBlockedReason = false,
   }) async {
     final auth = await _readAuthContext();
-    final uri = Uri.parse('$baseUrl/$taskId');
+    final uri = Uri.parse('$baseUrl/$taskId/status');
     final payload = <String, dynamic>{
-      if (auth.empId.isNotEmpty) 'emp_id': auth.empId,
-      if (auth.companyId.isNotEmpty) 'company_id': auth.companyId,
       'status': status,
-      if (progress != null) 'progress': progress.clamp(0, 100),
-      if (clearBlockedReason || status != 'Blocked')
-        'blocked_reason': null
-      else if (blockedReason != null)
-        'blocked_reason': blockedReason,
     };
 
     final response = await http
@@ -169,12 +159,9 @@ class TaskApiService {
     String? status,
   }) async {
     final auth = await _readAuthContext();
-    final uri = Uri.parse('$baseUrl/$taskId');
+    final uri = Uri.parse('$baseUrl/$taskId/progress');
     final payload = <String, dynamic>{
-      if (auth.empId.isNotEmpty) 'emp_id': auth.empId,
-      if (auth.companyId.isNotEmpty) 'company_id': auth.companyId,
       'progress': progress.clamp(0, 100),
-      if (status != null) 'status': status,
     };
 
     final response = await http

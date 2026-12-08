@@ -23,14 +23,21 @@ class Announcement {
     required this.publishedOn,
   });
 
-  // 👇 ADDED: Factory to easily convert MySQL JSON into a Dart Object
+  // 👇 ADDED: Factory to easily convert JSON into a Dart Object
   factory Announcement.fromJson(Map<String, dynamic> json) {
+    final rawDate = (json['published_on'] ??
+            json['publishedOn'] ??
+            json['createdAt'] ??
+            json['created_at'] ??
+            '')
+        .toString();
     return Announcement(
-      id: int.tryParse(json['id'].toString()) ?? 0,
-      title: json['title'] ?? 'No Title',
-      body: json['body'] ?? 'No content available.',
-      priority: json['priority'] ?? 'normal',
-      publishedOn: DateTime.tryParse(json['published_on'] ?? '') ?? DateTime.now(),
+      id: int.tryParse((json['id'] ?? 0).toString()) ?? 0,
+      title: (json['title'] ?? 'No Title').toString(),
+      body: (json['body'] ?? json['content'] ?? json['description'] ?? 'No content available.')
+          .toString(),
+      priority: (json['priority'] ?? 'normal').toString(),
+      publishedOn: DateTime.tryParse(rawDate) ?? DateTime.now(),
     );
   }
 
@@ -75,38 +82,58 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? companyId = prefs.getString('company_id');
+      final String token = (prefs.getString(ApiConstants.tokenKey) ??
+              prefs.getString('token') ??
+              prefs.getString('auth_token') ??
+              '')
+          .trim();
 
-      // Send the request as POST to send the company_id securely
-      final response = await http.post(
-        Uri.parse(ApiConstants.getAnnouncements),
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: {
-          'company_id': companyId ?? '0', 
+      if (token.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _errorMessage = 'Session expired. Please log in again.';
+          _isLoading = false;
+        });
+        return;
+      }
+
+      final response = await http.get(
+        Uri.parse(ApiConstants.announcements),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
         },
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 15));
 
       // 🛑 ALWAYS CHECK MOUNTED AFTER AWAIT
       if (!mounted) return;
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['status'] == 'success') {
-          final List<dynamic> records = data['data'];
-          setState(() {
-            _allAnnouncements = records.map((json) => Announcement.fromJson(json)).toList();
-            _filteredAnnouncements = List.from(_allAnnouncements);
-            _isLoading = false;
-          });
-        } else {
-          setState(() {
-            _errorMessage = data['message'] ?? 'Failed to load announcements';
-            _isLoading = false;
-          });
-        }
-      } else {
+      final cleanBody = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+      final dynamic data = cleanBody.isNotEmpty ? json.decode(cleanBody) : null;
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final dynamic records = data is List
+            ? data
+            : (data is Map
+                ? (data['announcements'] ?? data['data'] ?? data['items'] ?? const [])
+                : const []);
+        final parsed = (records is List ? records : const [])
+            .whereType<Map<String, dynamic>>()
+            .map(Announcement.fromJson)
+            .toList();
         setState(() {
-          _errorMessage = 'Server error: ${response.statusCode}';
+          _allAnnouncements = parsed;
+          _filteredAnnouncements = List.from(_allAnnouncements);
+          _isLoading = false;
+        });
+      } else {
+        final msg = data is Map
+            ? (data['message'] ?? data['error'])?.toString()
+            : null;
+        setState(() {
+          _errorMessage = (msg != null && msg.isNotEmpty)
+              ? msg
+              : 'Server error: ${response.statusCode}';
           _isLoading = false;
         });
       }

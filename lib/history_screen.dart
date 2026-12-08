@@ -67,7 +67,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _fetchHistoryFromDatabase();
   }
 
-  // --- FETCH FROM MYSQL ---
+  // --- FETCH FROM HRMS REST API ---
   Future<void> _fetchHistoryFromDatabase() async {
     setState(() {
       _isLoading = true;
@@ -76,9 +76,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? empId = prefs.getString('emp_id');
+      final String token = (prefs.getString(ApiConstants.tokenKey) ??
+              prefs.getString('token') ??
+              prefs.getString('auth_token') ??
+              '')
+          .trim();
 
-      if (empId == null) {
+      if (token.isEmpty) {
         setState(() {
           _errorMessage = "Session expired. Please log out and log back in.";
           _isLoading = false;
@@ -86,32 +90,34 @@ class _HistoryScreenState extends State<HistoryScreen> {
         return;
       }
 
-      final response = await http.post(
-        Uri.parse(ApiConstants.getHistory), 
-        headers: {"Content-Type": "application/x-www-form-urlencoded"}, 
-        body: { 'emp_id': empId },
-      ).timeout(const Duration(seconds: 30)); 
+      final response = await http.get(
+        Uri.parse('${ApiConstants.attendance}/my'),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 30));
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        
-        if (data['status'] == 'success') {
-          final List<dynamic> logsJson = data['data'] ?? [];
-          setState(() {
-            _allLogs = logsJson.map((json) => TimeLog.fromJson(json)).toList();
-            
-            // THE FIX: Ensure the newest records are ALWAYS at the top
-            _allLogs.sort((a, b) => b.checkInTime.compareTo(a.checkInTime));
-            
-            _filteredLogs = List.from(_allLogs);
-            _isLoading = false;
-          });
-        } else {
-          setState(() {
-            _errorMessage = data['message'] ?? "Failed to load history.";
-            _isLoading = false;
-          });
-        }
+      if (!mounted) return;
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        final data = clean.isNotEmpty ? json.decode(clean) : null;
+        final dynamic rawLogs = data is List
+            ? data
+            : (data is Map ? (data['records'] ?? data['data'] ?? const []) : const []);
+        final List<dynamic> logsJson = rawLogs is List ? rawLogs : const [];
+
+        setState(() {
+          _allLogs = logsJson
+              .whereType<Map<String, dynamic>>()
+              .map(TimeLog.fromJson)
+              .toList();
+
+          _allLogs.sort((a, b) => b.checkInTime.compareTo(a.checkInTime));
+          _filteredLogs = List.from(_allLogs);
+          _isLoading = false;
+        });
       } else {
         setState(() {
           _errorMessage = "Server error: ${response.statusCode}";
@@ -119,9 +125,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
         });
       }
     } catch (e) {
-      debugPrint("🛑 HISTORY FETCH ERROR: $e"); 
+      debugPrint("🛑 HISTORY FETCH ERROR: $e");
+      if (!mounted) return;
       setState(() {
-        _errorMessage = e.toString(); 
+        _errorMessage = e.toString();
         _isLoading = false;
       });
     }
