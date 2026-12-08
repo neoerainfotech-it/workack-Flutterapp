@@ -164,7 +164,6 @@ class _TasksScreenState extends State<TasksScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 100),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
-<<<<<<< HEAD
                       (context, index) {
                         return TweenAnimationBuilder<double>(
                           tween: Tween<double>(begin: 0, end: 1),
@@ -179,17 +178,13 @@ class _TasksScreenState extends State<TasksScreen> {
                               ),
                             );
                           },
-                          child: _buildTaskCard(_filteredTasks[index]),
+                          child: _TaskCard(
+                            task: filtered[index],
+                            onTap: () => _openTaskDetails(filtered[index]),
+                          ),
                         );
                       },
-                      childCount: _filteredTasks.length,
-=======
-                      (context, index) => _TaskCard(
-                        task: filtered[index],
-                        onTap: () => _openTaskDetails(filtered[index]),
-                      ),
                       childCount: filtered.length,
->>>>>>> 2a971027ab7bde71a10350f3eca14f7add2070ec
                     ),
                   ),
                 ),
