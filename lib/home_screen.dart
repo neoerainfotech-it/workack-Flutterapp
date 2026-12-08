@@ -1125,7 +1125,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                         children: _buildActivityLog(currentData),
                       ),
                     ),
-<<<<<<< HEAD
+                    const SizedBox(height: 20),
+                    _buildWfhEntryCard(),
                     if (isViewingToday && displayedState != WorkState.checkedOut) ...[
                       const SizedBox(height: 20),
                       Container(
@@ -1146,11 +1147,6 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                       ),
                     ],
                     const SizedBox(height: 96),
-=======
-                    const SizedBox(height: 20),
-                    _buildWfhEntryCard(),
-                    const SizedBox(height: 140), 
->>>>>>> 682985ea27219a7926e37aa98b8f436408713cc7
                   ]),
                 ),
               ),
