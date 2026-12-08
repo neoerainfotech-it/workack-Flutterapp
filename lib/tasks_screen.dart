@@ -281,7 +281,21 @@ class _TasksScreenState extends State<TasksScreen> {
                 : SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
-                        return _buildTaskCard(_filteredTasks[index]);
+                        return TweenAnimationBuilder<double>(
+                          tween: Tween<double>(begin: 0, end: 1),
+                          duration: Duration(milliseconds: 280 + (index.clamp(0, 6) * 60)),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, val, child) {
+                            return Opacity(
+                              opacity: val,
+                              child: Transform.translate(
+                                offset: Offset(0, 14 * (1 - val)),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: _buildTaskCard(_filteredTasks[index]),
+                        );
                       },
                       childCount: _filteredTasks.length,
                     ),

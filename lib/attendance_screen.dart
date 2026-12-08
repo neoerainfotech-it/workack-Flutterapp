@@ -1445,7 +1445,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           color: _WorkackColors.primaryTeal,
           onRefresh: _loadInitial,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 64),
             children: [
               if (_isAdminView) _buildAdminBackHeader(),
               _buildHeroCard(stats),
@@ -2355,19 +2355,26 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                           width: double.infinity,
                           color: const Color(0xFFF1F5F9),
                         ),
-                        FractionallySizedBox(
-                          widthFactor: wp.pct,
-                          child: Container(
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  _WorkackColors.primaryTeal,
-                                  _WorkackColors.emerald,
-                                ],
+                        TweenAnimationBuilder<double>(
+                          tween: Tween<double>(begin: 0, end: wp.pct),
+                          duration: const Duration(milliseconds: 800),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, animatedPct, _) {
+                            return FractionallySizedBox(
+                              widthFactor: animatedPct,
+                              child: Container(
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      _WorkackColors.primaryTeal,
+                                      _WorkackColors.emerald,
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -2679,11 +2686,18 @@ class _MetricCard extends StatelessWidget {
           ),
           ClipRRect(
             borderRadius: BorderRadius.circular(99),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 6,
-              backgroundColor: const Color(0xFFF1F5F9),
-              valueColor: AlwaysStoppedAnimation<Color>(barColor),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: progress),
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedVal, _) {
+                return LinearProgressIndicator(
+                  value: animatedVal,
+                  minHeight: 6,
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                );
+              },
             ),
           ),
         ],

@@ -685,7 +685,7 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
           color: _LeaveColors.primaryTeal,
           onRefresh: () => _loadData(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 64),
             children: [
               _buildHeroCard(
                 totalAllocated: totalAllocated,
@@ -1030,19 +1030,26 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
                     child: Stack(
                       children: [
                         Container(height: 7, color: const Color(0xFFF1F5F9)),
-                        FractionallySizedBox(
-                          widthFactor: b.usedPct,
-                          child: Container(
-                            height: 7,
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  _LeaveColors.primaryTeal,
-                                  _LeaveColors.emerald,
-                                ],
+                        TweenAnimationBuilder<double>(
+                          tween: Tween<double>(begin: 0, end: b.usedPct),
+                          duration: const Duration(milliseconds: 800),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, animatedPct, _) {
+                            return FractionallySizedBox(
+                              widthFactor: animatedPct,
+                              child: Container(
+                                height: 7,
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      _LeaveColors.primaryTeal,
+                                      _LeaveColors.emerald,
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
+                            );
+                          },
                         ),
                       ],
                     ),

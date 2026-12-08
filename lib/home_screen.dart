@@ -48,7 +48,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: kMilkWhite,
-      body: IndexedStack(index: _bottomNavIndex, children: _screens),
+      body: Padding(
+        padding: const EdgeInsets.only(bottom: 28),
+        child: IndexedStack(index: _bottomNavIndex, children: _screens),
+      ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       floatingActionButton: FloatingActionButton(
         onPressed: () => setState(() => _bottomNavIndex = 0),

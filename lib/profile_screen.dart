@@ -1,17 +1,145 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter/foundation.dart';
-import 'dart:ui';
-import 'dart:async';
-import 'package:image_picker/image_picker.dart'; 
-import 'package:permission_handler/permission_handler.dart'; 
-import 'constants.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'login_screen.dart';
 import 'package:http/http.dart' as http;
-import 'dart:convert';
+import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'api_constants.dart';
-import 'package:logger/logger.dart';
+import 'login_screen.dart';
+
+// =============================================================================
+// WORKACK DESIGN TOKENS
+// =============================================================================
+
+class _ProfileColors {
+  static const Color primaryTeal = Color(0xFF135D58);
+  static const Color emerald = Color(0xFF10B981);
+  static const Color darkSlate = Color(0xFF0F172A);
+  static const Color mutedSlate = Color(0xFF64748B);
+  static const Color border = Color(0xFFE2E8F0);
+  static const Color subtleBorder = Color(0xFFEEF2F5);
+  static const Color softBackground = Color(0xFFF8FAFC);
+
+  static const Color emeraldBg = Color(0xFFECFDF5);
+  static const Color emeraldText = Color(0xFF065F46);
+  static const Color emeraldBorder = Color(0xFFA7F3D0);
+
+  static const Color tealBg = Color(0xFFF0FDFA);
+  static const Color tealText = Color(0xFF0F766E);
+  static const Color tealBorder = Color(0xFF99F6E4);
+
+  static const Color roseBg = Color(0xFFFFF1F2);
+  static const Color roseText = Color(0xFFBE123C);
+  static const Color roseBorder = Color(0xFFFECDD3);
+}
+
+// =============================================================================
+// TYPED PROFILE MODEL
+// =============================================================================
+
+class EmployeeProfileData {
+  final String empId;
+  final String name;
+  final String email;
+  final String personalEmail;
+  final String phone;
+  final String emergencyContact;
+  final String location;
+  final String department;
+  final String designation;
+  final String roleName;
+  final String joiningDate;
+  final String managerName;
+  final String workMode;
+  final List<String> skills;
+  final List<String> availableLocations;
+
+  const EmployeeProfileData({
+    this.empId = '',
+    this.name = '',
+    this.email = '',
+    this.personalEmail = '',
+    this.phone = '',
+    this.emergencyContact = '',
+    this.location = '',
+    this.department = '',
+    this.designation = '',
+    this.roleName = '',
+    this.joiningDate = '',
+    this.managerName = '',
+    this.workMode = '',
+    this.skills = const [],
+    this.availableLocations = const [],
+  });
+
+  bool get isCfo =>
+      roleName.toUpperCase() == 'CFO' || name.toLowerCase() == 'deepak';
+
+  factory EmployeeProfileData.fromJson(Map<String, dynamic> json) {
+    final rawSkills = json['skills'];
+    List<String> parsedSkills = [];
+    if (rawSkills is List) {
+      parsedSkills = rawSkills.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+    } else if (rawSkills is String && rawSkills.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawSkills);
+        if (decoded is List) {
+          parsedSkills = decoded.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+        }
+      } catch (_) {
+        parsedSkills = rawSkills
+            .split(',')
+            .map((e) => e.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+      }
+    }
+
+    final rawLocs = json['availableLocations'];
+    final List<String> parsedLocs = [];
+    if (rawLocs is List) {
+      for (final loc in rawLocs) {
+        if (loc is Map) {
+          final v = (loc['displayName'] ?? loc['name'] ?? '').toString();
+          if (v.isNotEmpty) parsedLocs.add(v);
+        } else {
+          final v = loc.toString();
+          if (v.isNotEmpty) parsedLocs.add(v);
+        }
+      }
+    }
+
+    return EmployeeProfileData(
+      empId: (json['empId'] ?? json['employeeId'] ?? json['employee_id'] ?? '').toString(),
+      name: (json['fullName'] ?? json['full_name'] ?? json['name'] ?? '').toString(),
+      email: (json['workEmail'] ?? json['email'] ?? '').toString(),
+      personalEmail: (json['personalEmail'] ?? json['personal_email'] ?? '').toString(),
+      phone: (json['phoneNumber'] ?? json['phone_number'] ?? json['phone'] ?? '').toString(),
+      emergencyContact: (json['emergencyContact'] ?? json['emergency_contact'] ?? '').toString(),
+      location: (json['location'] ??
+              json['residentialAddress'] ??
+              json['residential_address'] ??
+              json['address'] ??
+              '')
+          .toString(),
+      department: (json['department'] ?? '').toString(),
+      designation: (json['jobTitle'] ?? json['designation'] ?? json['title'] ?? '').toString(),
+      roleName: (json['roleName'] ?? json['role_name'] ?? json['role'] ?? json['jobTitle'] ?? '').toString(),
+      joiningDate: (json['joiningDate'] ?? json['joining_date'] ?? json['date_of_joining'] ?? '').toString(),
+      managerName: (json['managerName'] ?? json['manager_name'] ?? '').toString(),
+      workMode: (json['workMode'] ?? json['work_mode'] ?? '').toString(),
+      skills: parsedSkills,
+      availableLocations: parsedLocs,
+    );
+  }
+}
+
+// =============================================================================
+// PROFILE SCREEN
+// =============================================================================
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -21,839 +149,1448 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  // --- STATE VARIABLES ---
-  int _currentTabIndex = 0;
-  bool _isEditingPersonal = false;
-  bool _isSubmitting = false;
-  bool _isLoadingProfile = true;
-  bool _isUpdatingPassword = false;
-  String? _errorMessage;
-  
-  XFile? _pickedImage; 
-  Uint8List? _webImageBytes; 
-
-  final logger = Logger(
-    printer: PrettyPrinter(
-      methodCount: 0, 
-      errorMethodCount: 5,
-      lineLength: 80,
-      colors: true, 
-      printEmojis: true,
-    ),
-  );
-
-  // --- FETCHED DATA --- 
-  String _fullName = '';
-  String _empId = '';
-  String _jobTitle = '';
-  String _department = '';
-  String _workEmail = '';
-  String _workMode = '';
-  String _joiningDate = '';
-
-  // --- TEXT CONTROLLERS ---
-  late TextEditingController _fullNameCtrl; 
-  late TextEditingController _personalEmailCtrl;
-  late TextEditingController _phoneCtrl;
-  late TextEditingController _emergencyCtrl;
-  late TextEditingController _addressCtrl;
-
-  final _currentPassCtrl = TextEditingController();
-  final _newPassCtrl = TextEditingController();
-  final _confirmPassCtrl = TextEditingController();
+  EmployeeProfileData _profile = const EmployeeProfileData();
+  bool _isLoading = true;
+  String? _errorMsg;
+  String? _successMsg;
 
   @override
   void initState() {
     super.initState();
-    _fullNameCtrl = TextEditingController(text: "");
-    _personalEmailCtrl = TextEditingController(text: "");
-    _phoneCtrl = TextEditingController(text: "");
-    _emergencyCtrl = TextEditingController(text: "");
-    _addressCtrl = TextEditingController(text: "");
-    
-    _fetchEmployeeProfile();
+    _fetchProfileData();
   }
 
-  @override
-  void dispose() {
-    _personalEmailCtrl.dispose();
-    _phoneCtrl.dispose();
-    _emergencyCtrl.dispose();
-    _addressCtrl.dispose();
-    _currentPassCtrl.dispose();
-    _newPassCtrl.dispose();
-    _confirmPassCtrl.dispose();
-    super.dispose();
-  }
+  Future<void> _fetchProfileData() async {
+    setState(() {
+      _isLoading = true;
+      _errorMsg = null;
+    });
 
-  // =========================================================================
-  // FETCH EMPLOYEE PROFILE FROM BACKEND & LOAD SAVED AVATAR
-  // =========================================================================
-  Future<void> _fetchEmployeeProfile() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final String? loggedInEmpId = prefs.getString('emp_id');
 
-      if (loggedInEmpId == null) {
-        _handleProfileError('Session expired. Please log in again.');
+      if (loggedInEmpId == null || loggedInEmpId.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMsg = 'Session expired. Please log in again.';
+        });
         return;
       }
 
-      final Uri requestUri = Uri.parse('${ApiConstants.getProfile}?emp_id=$loggedInEmpId');
-      final response = await http.get(requestUri).timeout(const Duration(seconds: 20));
+      final Uri requestUri =
+          Uri.parse('${ApiConstants.getProfile}?emp_id=$loggedInEmpId');
+      final response =
+          await http.get(requestUri).timeout(const Duration(seconds: 20));
 
       if (!mounted) return;
 
       if (response.statusCode == 200) {
-        final Map<String, dynamic> responseData = json.decode(response.body);
+        final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        final Map<String, dynamic> responseData = json.decode(clean);
 
-        if (responseData['status'] == 'success') {
-          final employeeData = responseData['data'];
+        if (responseData['status'] == 'success' &&
+            responseData['data'] is Map<String, dynamic>) {
+          final parsed = EmployeeProfileData.fromJson(
+            responseData['data'] as Map<String, dynamic>,
+          );
+          final savedSkills = prefs.getStringList('profile_skills_$loggedInEmpId');
 
-          // 👇 NEW: Load the globally saved avatar instantly!
-          final savedWeb = prefs.getString('profile_image_web');
-          final savedMobile = prefs.getString('profile_image_mobile');
-          
           setState(() {
-            if (kIsWeb && savedWeb != null) {
-              _webImageBytes = base64Decode(savedWeb);
-            } else if (!kIsWeb && savedMobile != null) {
-              _pickedImage = XFile(savedMobile);
-            }
-
-            _fullName = employeeData['fullName'] ?? 'N/A';
-            _empId = employeeData['empId'] ?? 'N/A';
-            _jobTitle = employeeData['jobTitle'] ?? 'N/A';
-            _department = employeeData['department'] ?? 'N/A';
-            _workEmail = employeeData['workEmail'] ?? 'N/A';
-            _workMode = employeeData['workMode'] ?? 'N/A';
-            _joiningDate = employeeData['joiningDate'] ?? 'N/A';
-            
-            _fullNameCtrl.text = employeeData['fullName'] ?? employeeData['full_name'] ?? ''; 
-            _personalEmailCtrl.text = employeeData['personalEmail'] ?? employeeData['personal_email'] ?? '';
-            _phoneCtrl.text = employeeData['phoneNumber'] ?? employeeData['phone_number'] ?? '';
-            _emergencyCtrl.text = employeeData['emergencyContact'] ?? employeeData['emergency_contact'] ?? '';
-            _addressCtrl.text = employeeData['residentialAddress'] ?? employeeData['residential_address'] ?? employeeData['address'] ?? '';
-            
-            _isLoadingProfile = false;
+            _profile = EmployeeProfileData(
+              empId: parsed.empId.isNotEmpty ? parsed.empId : loggedInEmpId,
+              name: parsed.name.isNotEmpty
+                  ? parsed.name
+                  : (prefs.getString('full_name') ?? 'Employee'),
+              email: parsed.email,
+              personalEmail: parsed.personalEmail,
+              phone: parsed.phone,
+              emergencyContact: parsed.emergencyContact,
+              location: parsed.location,
+              department: parsed.department,
+              designation: parsed.designation,
+              roleName: parsed.roleName,
+              joiningDate: parsed.joiningDate,
+              managerName: parsed.managerName,
+              workMode: parsed.workMode,
+              skills: parsed.skills.isNotEmpty
+                  ? parsed.skills
+                  : (savedSkills ?? const []),
+              availableLocations: parsed.availableLocations,
+            );
+            _isLoading = false;
           });
         } else {
-          _handleProfileError(responseData['message'] ?? 'Unknown error from server');
+          setState(() {
+            _isLoading = false;
+            _errorMsg = responseData['message']?.toString() ??
+                'Failed to load profile data.';
+          });
         }
       } else {
-        _handleProfileError('Server error: ${response.statusCode}');
+        setState(() {
+          _isLoading = false;
+          _errorMsg = 'Server error (${response.statusCode})';
+        });
       }
     } on TimeoutException {
-      _handleProfileError('Request timed out. Please check your internet connection.');
-    } catch (e) {
-      _handleProfileError('Network error: $e');
-    }
-  }
-
-  void _handleProfileError(String message) {
-    if (!mounted) return;
-    setState(() {
-      _isLoadingProfile = false;
-      _errorMessage = message;
-      _fullName = 'Guest User';
-      _empId = 'N/A';
-      _jobTitle = 'N/A';
-      _department = 'N/A';
-      _workEmail = 'N/A';
-      _workMode = 'N/A';
-      _joiningDate = 'N/A';
-    });
-  }
-
-  // =========================================================================
-  // PHOTO PICKING LOGIC (SAVES TO GLOBAL MEMORY)
-  // =========================================================================
-  Future<void> _pickProfilePicture() async {
-    if (!kIsWeb) {
-      Map<Permission, PermissionStatus> statuses = await [Permission.camera, Permission.photos].request();
       if (!mounted) return;
-      if (statuses[Permission.camera]!.isDenied || statuses[Permission.photos]!.isDenied) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Camera & Photo permissions are required to change your picture.")));
-        return;
-      }
+      setState(() {
+        _isLoading = false;
+        _errorMsg = 'Request timed out. Please check your connection.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMsg = 'Failed to load profile data: $e';
+      });
+    }
+  }
+
+  Future<void> _saveProfileUpdate({
+    required String name,
+    required String email,
+    required String phone,
+    required String location,
+    required String emergencyContact,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final String companyId = prefs.getString('company_id') ?? '0';
+    final String empId =
+        _profile.empId.isNotEmpty ? _profile.empId : (prefs.getString('emp_id') ?? '');
+
+    final response = await http
+        .post(
+          Uri.parse(ApiConstants.updateProfile),
+          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: {
+            'emp_id': empId,
+            'company_id': companyId,
+            'full_name': name,
+            'personal_email': email,
+            'phone_number': phone,
+            'emergency_contact': emergencyContact,
+            'residential_address': location,
+            'skills': jsonEncode(_profile.skills),
+          },
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (!mounted) return;
+    final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final Map<String, dynamic> responseData = json.decode(clean);
+
+    if (response.statusCode == 200 && responseData['status'] == 'success') {
+      await prefs.setString('full_name', name);
+      setState(() {
+        _successMsg = 'Profile updated successfully!';
+      });
+      await _fetchProfileData();
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _successMsg = null);
+      });
+    } else {
+      throw Exception(
+          responseData['message']?.toString() ?? 'Failed to update profile');
+    }
+  }
+
+  Future<void> _addSkill(String skill) async {
+    final trimmed = skill.trim();
+    if (trimmed.isEmpty) return;
+
+    final updated = [..._profile.skills, trimmed];
+    setState(() {
+      _profile = EmployeeProfileData(
+        empId: _profile.empId,
+        name: _profile.name,
+        email: _profile.email,
+        personalEmail: _profile.personalEmail,
+        phone: _profile.phone,
+        emergencyContact: _profile.emergencyContact,
+        location: _profile.location,
+        department: _profile.department,
+        designation: _profile.designation,
+        roleName: _profile.roleName,
+        joiningDate: _profile.joiningDate,
+        managerName: _profile.managerName,
+        workMode: _profile.workMode,
+        skills: updated,
+        availableLocations: _profile.availableLocations,
+      );
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    final empId = _profile.empId.isNotEmpty
+        ? _profile.empId
+        : (prefs.getString('emp_id') ?? '');
+    if (empId.isNotEmpty) {
+      await prefs.setStringList('profile_skills_$empId', updated);
     }
 
-    showModalBottomSheet(
+    try {
+      await http
+          .post(
+            Uri.parse(ApiConstants.updateProfile),
+            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: {
+              'emp_id': empId,
+              'company_id': prefs.getString('company_id') ?? '0',
+              'personal_email': _profile.personalEmail.isNotEmpty
+                  ? _profile.personalEmail
+                  : _profile.email,
+              'phone_number': _profile.phone,
+              'emergency_contact': _profile.emergencyContact,
+              'residential_address': _profile.location,
+              'skills': jsonEncode(updated),
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {}
+  }
+
+  Future<void> _openEditModal() async {
+    await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (builder) => _buildPhotoPickerSheet(),
+      builder: (_) => _EditProfileSheet(
+        profile: _profile,
+        onSave: _saveProfileUpdate,
+      ),
     );
   }
 
-  Widget _buildPhotoPickerSheet() {
-    final picker = ImagePicker();
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(4))),
-          const SizedBox(height: 24),
-          Text("Update Profile Photo", style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: kTextDark)),
-          const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _buildPhotoOption(Icons.camera_alt_rounded, "Camera", () async {
-                Navigator.pop(context);
-                final XFile? image = await picker.pickImage(source: ImageSource.camera, imageQuality: 80);
-                if (image != null) _saveImageGlobally(image);
-              }),
-              _buildPhotoOption(Icons.photo_library_rounded, "Gallery", () async {
-                Navigator.pop(context);
-                final XFile? image = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
-                if (image != null) _saveImageGlobally(image);
-              }),
-            ],
+  Future<void> _openAddSkillDialog() async {
+    final ctrl = TextEditingController();
+    final added = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          'Add New Skill',
+          style: GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 16),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Skill Name',
+            hintText: 'e.g. Flutter, Python, Agile',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          const SizedBox(height: 24),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _ProfileColors.primaryTeal,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (added != null && added.trim().isNotEmpty) {
+      await _addSkill(added);
+    }
+  }
+
+  Future<void> _openChangePasswordSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ChangePasswordSheet(empId: _profile.empId),
+    );
+  }
+
+  void _handleLogout() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            const Icon(Icons.logout_rounded, color: _ProfileColors.roseText),
+            const SizedBox(width: 8),
+            Text(
+              'Log Out',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w800,
+                color: _ProfileColors.darkSlate,
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Are you sure you want to securely log out of your account?',
+          style: GoogleFonts.inter(color: _ProfileColors.mutedSlate),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('isLoggedIn', false);
+              if (!mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                (route) => false,
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _ProfileColors.roseText,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Log Out'),
+          ),
         ],
       ),
     );
   }
 
-  // 👇 NEW: Locks the image into the phone's memory so the Dashboard can see it!
-  Future<void> _saveImageGlobally(XFile image) async {
-    final prefs = await SharedPreferences.getInstance();
-    
-    if (kIsWeb) {
-      final bytes = await image.readAsBytes();
-      await prefs.setString('profile_image_web', base64Encode(bytes));
-      setState(() {
-        _webImageBytes = bytes;
-        _pickedImage = image; 
-      });
-    } else {
-      await prefs.setString('profile_image_mobile', image.path);
-      setState(() => _pickedImage = image);
+  String _formatJoiningDate(String raw) {
+    if (raw.isEmpty || raw == 'N/A' || raw.startsWith('0000-00-00')) {
+      return 'Not Specified';
     }
+    final parsed = DateTime.tryParse(raw);
+    if (parsed != null) {
+      return DateFormat('MMMM dd, yyyy').format(parsed);
+    }
+    return raw;
   }
 
-  Widget _buildPhotoOption(IconData icon, String label, VoidCallback onTap) {
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(50),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: kPrimaryGreen.withValues(alpha: 0.1), shape: BoxShape.circle),
-            child: Icon(icon, color: kPrimaryGreen, size: 28),
+  @override
+  Widget build(BuildContext context) {
+    final profileName = _profile.name.isNotEmpty
+        ? _profile.name
+        : (_profile.isCfo ? 'Deepak' : 'Employee');
+    final profileTitle = _profile.designation.isNotEmpty
+        ? _profile.designation
+        : (_profile.roleName.isNotEmpty
+            ? _profile.roleName
+            : (_profile.isCfo ? 'Chief Financial Officer' : 'Employee'));
+    final profileDept = _profile.department.isNotEmpty
+        ? _profile.department
+        : (_profile.isCfo ? 'Finance & Accounts' : 'Unassigned');
+
+    return Scaffold(
+      backgroundColor: _ProfileColors.softBackground,
+      body: SafeArea(
+        child: RefreshIndicator(
+          color: _ProfileColors.primaryTeal,
+          onRefresh: _fetchProfileData,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 64),
+            children: [
+              _buildHeader(),
+              const SizedBox(height: 16),
+              if (_successMsg != null) _buildSuccessBanner(),
+              if (_errorMsg != null) _buildErrorBanner(),
+              if (_isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 40),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      color: _ProfileColors.primaryTeal,
+                    ),
+                  ),
+                )
+              else ...[
+                _AnimatedCard(
+                  delayMs: 0,
+                  child: _buildIdentityCard(profileName, profileTitle),
+                ),
+                const SizedBox(height: 16),
+                _AnimatedCard(
+                  delayMs: 70,
+                  child: _buildContactCard(),
+                ),
+                const SizedBox(height: 16),
+                _AnimatedCard(
+                  delayMs: 140,
+                  child: _buildEmploymentDetailsCard(profileDept),
+                ),
+                const SizedBox(height: 16),
+                _AnimatedCard(
+                  delayMs: 210,
+                  child: _buildSkillsCard(),
+                ),
+                const SizedBox(height: 16),
+                _AnimatedCard(
+                  delayMs: 280,
+                  child: _buildAccountActionsCard(),
+                ),
+              ],
+            ],
           ),
         ),
-        const SizedBox(height: 8),
-        Text(label, style: GoogleFonts.inter(color: kTextDark, fontWeight: FontWeight.w600)),
-      ],
+      ),
     );
   }
 
-  // --- UI HELPER: WEB-SAFE AVATAR ---
-  Widget _buildAvatarImage() {
-    if (kIsWeb && _webImageBytes != null) {
-      return Image.memory(_webImageBytes!, width: 100, height: 100, fit: BoxFit.cover);
-    } 
-    
-    if (!kIsWeb && _pickedImage != null) {
-      return Image.network(
-        _pickedImage!.path, 
-        width: 100, height: 100, fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => const Icon(Icons.person, size: 50),
-      );
-    }
+  // ===========================================================================
+  // 1. HEADER
+  // ===========================================================================
+
+  Widget _buildHeader() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ProfileColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: _ProfileColors.tealBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _ProfileColors.tealBorder),
+            ),
+            child: Text(
+              _profile.isCfo ? 'EXECUTIVE PROFILE' : 'ACCOUNT PREFERENCES',
+              style: GoogleFonts.inter(
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.9,
+                color: _ProfileColors.tealText,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _profile.isCfo ? 'CFO Executive Profile' : 'My Profile',
+                      style: GoogleFonts.inter(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                        color: _ProfileColors.darkSlate,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'View and manage your personal information, employment details and account preferences.',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: _ProfileColors.mutedSlate,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _isLoading ? null : _openEditModal,
+              icon: const Icon(Icons.edit_outlined, size: 17),
+              label: Text(
+                'Edit Profile',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _ProfileColors.primaryTeal,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                elevation: 0,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSuccessBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _ProfileColors.emeraldBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _ProfileColors.emeraldBorder),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle_rounded,
+              color: _ProfileColors.emerald, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _successMsg!,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _ProfileColors.emeraldText,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _ProfileColors.roseBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _ProfileColors.roseBorder),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline_rounded,
+              color: _ProfileColors.roseText, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _errorMsg!,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _ProfileColors.roseText,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _fetchProfileData,
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // 2. IDENTITY CARD
+  // ===========================================================================
+
+  Widget _buildIdentityCard(String name, String title) {
+    final initial = name.isNotEmpty ? name[0].toUpperCase() : 'U';
 
     return Container(
-      width: 100, height: 100,
-      decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [kPrimaryGreen, kSecondaryGreen])),
-      child: Center(
-        child: Text(
-          _fullName.isNotEmpty ? _fullName.substring(0, 2).toUpperCase() : "??",
-          style: GoogleFonts.inter(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
-        ),
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ProfileColors.border),
+      ),
+      child: Column(
+        children: [
+          Stack(
+            children: [
+              CircleAvatar(
+                radius: 44,
+                backgroundColor: _ProfileColors.primaryTeal,
+                child: Text(
+                  initial,
+                  style: GoogleFonts.inter(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 4,
+                bottom: 4,
+                child: Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: _ProfileColors.emerald,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            name,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              color: _ProfileColors.darkSlate,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _ProfileColors.tealText,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: _ProfileColors.emeraldBg,
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: _ProfileColors.emeraldBorder),
+            ),
+            child: Text(
+              'Active Status',
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: _ProfileColors.emeraldText,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  // --- ACTIONS ---
-  Future<void> _submitToHR() async {
-  setState(() => _isSubmitting = true);
+  // ===========================================================================
+  // 3. CONTACT INFORMATION CARD
+  // ===========================================================================
 
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final String companyId = prefs.getString('company_id') ?? '0';
+  Widget _buildContactCard() {
+    final displayEmail = _profile.email.isNotEmpty
+        ? _profile.email
+        : (_profile.personalEmail.isNotEmpty ? _profile.personalEmail : 'N/A');
+    final displayPhone =
+        _profile.phone.isNotEmpty ? _profile.phone : 'Not provided';
+    final displayLocation = _profile.location.isNotEmpty
+        ? _profile.location
+        : (_profile.availableLocations.isNotEmpty
+            ? _profile.availableLocations.first
+            : 'Not provided');
 
-    final response = await http.post(
-      Uri.parse('${ApiConstants.baseUrl}update_profile.php'),
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: {
-        'emp_id': _empId,
-        'company_id': companyId,
-        'personal_email': _personalEmailCtrl.text.trim(),
-        'phone_number': _phoneCtrl.text.trim(),
-        'emergency_contact': _emergencyCtrl.text.trim(),
-        'residential_address': _addressCtrl.text.trim(),
-      },
-    ).timeout(const Duration(seconds: 15));
-
-    if (!mounted) return;
-    final Map<String, dynamic> responseData = json.decode(response.body);
-
-    if (response.statusCode == 200 && responseData['status'] == 'success') {
-      setState(() {
-        _isSubmitting = false;
-        _isEditingPersonal = false;
-      });
-
-      // Refresh the profile data to reflect updated fields in UI memory
-      await _fetchEmployeeProfile();
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Contact information updated successfully!",
-            style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ProfileColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Contact Information',
+            style: GoogleFonts.inter(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: _ProfileColors.darkSlate,
+            ),
           ),
-          backgroundColor: kPrimaryGreen,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-      );
-    } else {
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            responseData['message'] ?? 'Failed to update profile details',
-            style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+          const Divider(height: 22, color: _ProfileColors.subtleBorder),
+          _ContactRow(
+            icon: Icons.mail_outline_rounded,
+            value: displayEmail,
           ),
-          backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-      );
-    }
-  } on TimeoutException {
-    if (!mounted) return;
-    setState(() => _isSubmitting = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text("Request timed out. Please check your internet connection."),
-        backgroundColor: Colors.redAccent,
-        behavior: SnackBarBehavior.floating,
+          const SizedBox(height: 12),
+          _ContactRow(
+            icon: Icons.phone_outlined,
+            value: displayPhone,
+          ),
+          const SizedBox(height: 12),
+          _ContactRow(
+            icon: Icons.location_on_outlined,
+            value: displayLocation,
+          ),
+        ],
       ),
     );
-  } catch (e) {
-    if (!mounted) return;
-    setState(() => _isSubmitting = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text("Error: $e", style: GoogleFonts.inter(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.redAccent,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+  }
+
+  // ===========================================================================
+  // 4. EMPLOYMENT DETAILS CARD
+  // ===========================================================================
+
+  Widget _buildEmploymentDetailsCard(String dept) {
+    final manager = _profile.managerName.isNotEmpty
+        ? _profile.managerName
+        : 'No Manager Assigned';
+    final empId =
+        _profile.empId.isNotEmpty ? _profile.empId : 'Not Assigned';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ProfileColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Employment Details',
+            style: GoogleFonts.inter(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: _ProfileColors.darkSlate,
+            ),
+          ),
+          const Divider(height: 22, color: _ProfileColors.subtleBorder),
+          _EmploymentItem(
+            label: 'Department',
+            icon: Icons.work_outline_rounded,
+            value: dept,
+          ),
+          const SizedBox(height: 14),
+          _EmploymentItem(
+            label: 'Joining Date',
+            icon: Icons.calendar_today_outlined,
+            value: _formatJoiningDate(_profile.joiningDate),
+          ),
+          const SizedBox(height: 14),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Reporting Manager',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _ProfileColors.mutedSlate,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 11,
+                    backgroundColor: _ProfileColors.primaryTeal,
+                    child: Text(
+                      manager[0].toUpperCase(),
+                      style: GoogleFonts.inter(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      manager,
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _ProfileColors.darkSlate,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _EmploymentItem(
+            label: 'Employee ID',
+            icon: Icons.verified_user_outlined,
+            value: empId,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // 5. VERIFIED SKILLS CARD
+  // ===========================================================================
+
+  Widget _buildSkillsCard() {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ProfileColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Verified Skills',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: _ProfileColors.darkSlate,
+                ),
+              ),
+              TextButton(
+                onPressed: _openAddSkillDialog,
+                style: TextButton.styleFrom(
+                  foregroundColor: _ProfileColors.primaryTeal,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  '+ Add Skill',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 20, color: _ProfileColors.subtleBorder),
+          if (_profile.skills.isEmpty)
+            Text(
+              'No verified skills listed yet. Tap Add Skill to get started.',
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontStyle: FontStyle.italic,
+                color: _ProfileColors.mutedSlate,
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(_profile.skills.length, (idx) {
+                final isPrimary = idx < 4;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isPrimary
+                        ? _ProfileColors.tealBg
+                        : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isPrimary
+                          ? _ProfileColors.tealBorder
+                          : _ProfileColors.border,
+                    ),
+                  ),
+                  child: Text(
+                    _profile.skills[idx],
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isPrimary
+                          ? _ProfileColors.tealText
+                          : _ProfileColors.darkSlate,
+                    ),
+                  ),
+                );
+              }),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // 6. ACCOUNT SECURITY & LOGOUT
+  // ===========================================================================
+
+  Widget _buildAccountActionsCard() {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ProfileColors.border),
+      ),
+      child: Column(
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _openChangePasswordSheet,
+              icon: const Icon(Icons.lock_outline_rounded, size: 18),
+              label: Text(
+                'Update Password',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _ProfileColors.darkSlate,
+                side: const BorderSide(color: _ProfileColors.border),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _handleLogout,
+              icon: const Icon(Icons.logout_rounded, size: 18),
+              label: Text(
+                'Secure Log Out',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _ProfileColors.roseText,
+                side: const BorderSide(color: _ProfileColors.roseBorder),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-  Future<void> _updatePassword() async {
-    if (_currentPassCtrl.text.isEmpty || _newPassCtrl.text.isEmpty || _confirmPassCtrl.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("All password fields are required"), backgroundColor: Colors.redAccent));
-      return;
-    }
+// =============================================================================
+// SUB-WIDGETS & MODALS
+// =============================================================================
 
-    if (_newPassCtrl.text.length < 8) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("New password must be at least 8 characters"), backgroundColor: Colors.redAccent));
-      return;
-    }
+class _AnimatedCard extends StatelessWidget {
+  final int delayMs;
+  final Widget child;
 
-    if (_newPassCtrl.text != _confirmPassCtrl.text) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("New passwords do not match"), backgroundColor: Colors.redAccent));
-      return;
-    }
+  const _AnimatedCard({required this.delayMs, required this.child});
 
-    setState(() => _isUpdatingPassword = true);
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: Duration(milliseconds: 350 + delayMs),
+      curve: Curves.easeOutCubic,
+      builder: (context, val, c) => Opacity(
+        opacity: val,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - val)),
+          child: c,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
 
-    try {
-      final response = await http.post(
-        Uri.parse(ApiConstants.updatePassword),
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: {'employee_id': _empId, 'current_password': _currentPassCtrl.text, 'new_password': _newPassCtrl.text},
-      ).timeout(const Duration(seconds: 10));
+class _ContactRow extends StatelessWidget {
+  final IconData icon;
+  final String value;
 
-      if (!mounted) return;
-      final Map<String, dynamic> responseData = json.decode(response.body);
+  const _ContactRow({required this.icon, required this.value});
 
-      if (responseData['status'] == 'success') {
-        setState(() {
-          _isUpdatingPassword = false;
-          _currentPassCtrl.clear();
-          _newPassCtrl.clear();
-          _confirmPassCtrl.clear();
-        });
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Password updated successfully!", style: GoogleFonts.inter(fontWeight: FontWeight.bold)), backgroundColor: kPrimaryGreen, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), duration: const Duration(seconds: 3)));
-      } else {
-        setState(() => _isUpdatingPassword = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(responseData['message'] ?? 'Failed to update password', style: GoogleFonts.inter(fontWeight: FontWeight.bold)), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), duration: const Duration(seconds: 3)));
-      }
-    } on TimeoutException {
-      if (!mounted) return;
-      setState(() => _isUpdatingPassword = false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Request timed out. Please check your internet connection."), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating, duration: Duration(seconds: 3)));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isUpdatingPassword = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e", style: GoogleFonts.inter(fontWeight: FontWeight.bold)), backgroundColor: Colors.redAccent, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), duration: const Duration(seconds: 3)));
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 17, color: _ProfileColors.mutedSlate),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: _ProfileColors.darkSlate,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EmploymentItem extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final String value;
+
+  const _EmploymentItem({
+    required this.label,
+    required this.icon,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: _ProfileColors.mutedSlate,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Row(
+          children: [
+            Icon(icon, size: 17, color: _ProfileColors.tealText),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                value,
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: _ProfileColors.darkSlate,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _EditProfileSheet extends StatefulWidget {
+  final EmployeeProfileData profile;
+  final Future<void> Function({
+    required String name,
+    required String email,
+    required String phone,
+    required String location,
+    required String emergencyContact,
+  }) onSave;
+
+  const _EditProfileSheet({required this.profile, required this.onSave});
+
+  @override
+  State<_EditProfileSheet> createState() => _EditProfileSheetState();
+}
+
+class _EditProfileSheetState extends State<_EditProfileSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _locationCtrl;
+  late final TextEditingController _emergencyCtrl;
+  String? _selectedLocation;
+  bool _saving = false;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.profile.name);
+    _emailCtrl = TextEditingController(
+      text: widget.profile.personalEmail.isNotEmpty
+          ? widget.profile.personalEmail
+          : widget.profile.email,
+    );
+    _phoneCtrl = TextEditingController(text: widget.profile.phone);
+    _locationCtrl = TextEditingController(text: widget.profile.location);
+    _emergencyCtrl = TextEditingController(text: widget.profile.emergencyContact);
+    if (widget.profile.availableLocations.contains(widget.profile.location)) {
+      _selectedLocation = widget.profile.location;
     }
   }
 
-  void _handleLogout() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.logout_rounded, color: Colors.redAccent),
-            const SizedBox(width: 8),
-            Text("Log Out", style: GoogleFonts.inter(fontWeight: FontWeight.bold, color: kTextDark)),
-          ],
-        ),
-        content: Text("Are you sure you want to securely log out of your account?", style: GoogleFonts.inter(color: kTextMuted, height: 1.5)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text("Cancel", style: GoogleFonts.inter(color: kTextMuted, fontWeight: FontWeight.w600))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12)),
-            onPressed: () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setBool('isLoggedIn', false); 
-              if (!context.mounted) return;
-              Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (context) => const LoginScreen()), (route) => false);
-            },
-            child: Text("Log Out", style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
+    _locationCtrl.dispose();
+    _emergencyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _err = null;
+    });
+    try {
+      final loc = widget.profile.availableLocations.isNotEmpty
+          ? (_selectedLocation ?? _locationCtrl.text.trim())
+          : _locationCtrl.text.trim();
+
+      await widget.onSave(
+        name: _nameCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        phone: _phoneCtrl.text.trim(),
+        location: loc,
+        emergencyContact: _emergencyCtrl.text.trim(),
+      );
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _err = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F9),
-      body: SafeArea(
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-            SliverAppBar(
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              pinned: false,
-              centerTitle: false,
-              title: Text("My Profile", style: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w800, color: kTextDark, letterSpacing: -0.5)),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  _buildGlassProfileCard(),
-                  const SizedBox(height: 24),
-                  _buildCustomTabSwitcher(),
-                  const SizedBox(height: 24),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: _buildCurrentTabContent(),
-                  ),
-                  const SizedBox(height: 40), 
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _handleLogout,
-                      icon: const Icon(Icons.logout_rounded, size: 20),
-                      label: Text("Secure Log Out", style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700)),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.redAccent,
-                        side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.5), width: 1.5),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        backgroundColor: Colors.redAccent.withValues(alpha: 0.05),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 100), 
-                ]),
-              ),
-            ),
-          ],
-        ),
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-    );
-  }
-
-  // =========================================================================
-  // WIDGET: GLASSMORPHIC PROFILE CARD
-  // =========================================================================
-  Widget _buildGlassProfileCard() {
-    if (_isLoadingProfile) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(24), border: Border.all(color: Colors.white.withValues(alpha: 0.5)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 20, offset: const Offset(0, 10))]),
-            child: SizedBox(
-              height: 200,
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const CircularProgressIndicator(color: kPrimaryGreen),
-                    const SizedBox(height: 16),
-                    Text('Loading profile...', style: GoogleFonts.inter(color: kTextMuted)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (_errorMessage != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(24), border: Border.all(color: Colors.red.withValues(alpha: 0.3)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 20, offset: const Offset(0, 10))]),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.error_outline, size: 48, color: Colors.redAccent),
-                const SizedBox(height: 16),
-                Text('Error Loading Profile', style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.redAccent)),
-                const SizedBox(height: 8),
-                Text(_errorMessage!, style: GoogleFonts.inter(color: kTextMuted, textStyle: const TextStyle(fontSize: 12))),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: _fetchEmployeeProfile,
-                  style: ElevatedButton.styleFrom(backgroundColor: kPrimaryGreen),
-                  child: Text('Retry', style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.w600)),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(24), border: Border.all(color: Colors.white.withValues(alpha: 0.5)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 20, offset: const Offset(0, 10))]),
+      padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + bottomInset),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
           child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Stack(
-                alignment: Alignment.bottomRight,
-                children: [
-                  ClipOval(
-                    child: _buildAvatarImage(),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _ProfileColors.border,
+                    borderRadius: BorderRadius.circular(99),
                   ),
-                  GestureDetector(
-                    onTap: _pickProfilePicture,
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5)]),
-                      child: const Icon(Icons.camera_alt_rounded, size: 16, color: kPrimaryGreen),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 16),
-              
-              Text(_fullName, style: GoogleFonts.inter(fontSize: 22, fontWeight: FontWeight.bold, color: kTextDark)),
-              const SizedBox(height: 4),
-              Text("$_jobTitle | $_department", style: GoogleFonts.inter(fontSize: 14, color: kTextMuted, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 24),
-
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _buildProfileStat("Emp ID", _empId, kTextDark),
-                  Container(width: 1, height: 40, color: Colors.black.withValues(alpha: 0.1)),
-                  _buildProfileStat("Status", "Active", Colors.green),
-                ],
-              ),
-              const SizedBox(height: 24),
-
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                decoration: BoxDecoration(color: kPrimaryGreen.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(12)),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.email_rounded, size: 18, color: kPrimaryGreen),
-                    const SizedBox(width: 8),
-                    Text(_workEmail, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: kPrimaryGreen)),
-                  ],
+              Text(
+                'Edit Profile',
+                style: GoogleFonts.inter(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  color: _ProfileColors.darkSlate,
                 ),
-              )
+              ),
+              const SizedBox(height: 14),
+              if (_err != null) ...[
+                Text(
+                  _err!,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _ProfileColors.roseText,
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Full Name',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'Name is required' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: InputDecoration(
+                  labelText: 'Email Address',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'Email is required' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: 'Phone Number',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _emergencyCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: 'Emergency Contact',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (widget.profile.availableLocations.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedLocation,
+                  decoration: InputDecoration(
+                    labelText: 'Company Work Location',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  items: widget.profile.availableLocations
+                      .map((l) => DropdownMenuItem(value: l, child: Text(l)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _selectedLocation = v),
+                )
+              else
+                TextFormField(
+                  controller: _locationCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Work Location / Address',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _saving ? null : _submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _ProfileColors.primaryTeal,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          'Save Changes',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                ),
+              ),
             ],
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildProfileStat(String label, String value, Color valueColor) {
-    return Column(
-      children: [
-        Text(value, style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: valueColor)),
-        const SizedBox(height: 4),
-        Text(label, style: GoogleFonts.inter(fontSize: 12, color: kTextMuted, fontWeight: FontWeight.w500)),
-      ],
-    );
+class _ChangePasswordSheet extends StatefulWidget {
+  final String empId;
+
+  const _ChangePasswordSheet({required this.empId});
+
+  @override
+  State<_ChangePasswordSheet> createState() => _ChangePasswordSheetState();
+}
+
+class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _saving = false;
+  String? _err;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
   }
 
-  Widget _buildCustomTabSwitcher() {
-    return Container(
-      height: 50,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.04), borderRadius: BorderRadius.circular(25)),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final tabWidth = constraints.maxWidth / 3;
-          return Stack(
-            children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                left: _currentTabIndex * tabWidth,
-                top: 0,
-                bottom: 0,
-                width: tabWidth,
-                child: Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(21), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 5, offset: const Offset(0, 2))])),
-              ),
-              Row(
-                children: [
-                  _buildTabButton("Personal", 0),
-                  _buildTabButton("Organization", 1),
-                  _buildTabButton("Security", 2),
-                ],
-              ),
-            ],
-          );
-        }
-      ),
-    );
-  }
+  Future<void> _submit() async {
+    if (_currentCtrl.text.isEmpty ||
+        _newCtrl.text.isEmpty ||
+        _confirmCtrl.text.isEmpty) {
+      setState(() => _err = 'All password fields are required.');
+      return;
+    }
+    if (_newCtrl.text != _confirmCtrl.text) {
+      setState(() => _err = 'New passwords do not match.');
+      return;
+    }
 
-  Widget _buildTabButton(String title, int index) {
-    final isActive = _currentTabIndex == index;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _currentTabIndex = index;
-            _isEditingPersonal = false;
-          });
-        },
-        behavior: HitTestBehavior.opaque,
-        child: Center(
-          child: AnimatedDefaultTextStyle(
-            duration: const Duration(milliseconds: 200),
-            style: GoogleFonts.inter(fontSize: 14, fontWeight: isActive ? FontWeight.w700 : FontWeight.w500, color: isActive ? kPrimaryGreen : kTextMuted),
-            child: Text(title),
+    setState(() {
+      _saving = true;
+      _err = null;
+    });
+
+    try {
+      final res = await http
+          .post(
+            Uri.parse(ApiConstants.updatePassword),
+            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: {
+              'employee_id': widget.empId,
+              'current_password': _currentCtrl.text,
+              'new_password': _newCtrl.text,
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (!mounted) return;
+      final data = jsonDecode(res.body.trim().replaceFirst(RegExp(r'^\ufeff'), ''));
+      if (res.statusCode == 200 && data['status'] == 'success') {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Password updated successfully!'),
+            backgroundColor: _ProfileColors.primaryTeal,
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCurrentTabContent() {
-    switch (_currentTabIndex) {
-      case 0: return _buildPersonalInfoTab();
-      case 1: return _buildOrganizationTab();
-      case 2: return _buildSecurityTab();
-      default: return const SizedBox.shrink();
+        );
+      } else {
+        setState(() {
+          _saving = false;
+          _err = data['message']?.toString() ?? 'Failed to update password.';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _err = 'Network error: $e';
+      });
     }
   }
 
-  Widget _buildPersonalInfoTab() {
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Container(
-      key: const ValueKey("Personal"),
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: Colors.black.withValues(alpha: 0.03)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10, offset: const Offset(0, 4))]),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text("Contact Information", style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: kTextDark)),
-              if (!_isEditingPersonal)
-                TextButton.icon(
-                  onPressed: () => setState(() => _isEditingPersonal = true),
-                  icon: const Icon(Icons.edit_rounded, size: 16, color: kPrimaryGreen),
-                  label: Text("Edit Request", style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: kPrimaryGreen)),
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12), backgroundColor: kPrimaryGreen.withValues(alpha: 0.1), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
-                ),
-            ],
-          ),
-          const Divider(height: 32),
-          _buildTextField("Full Name", controller: _fullNameCtrl, isReadOnly: true, icon: Icons.person_rounded),
-          const SizedBox(height: 16),
-          _buildTextField("Personal Email", controller: _personalEmailCtrl, isReadOnly: !_isEditingPersonal, icon: Icons.email_outlined),
-          const SizedBox(height: 16),
-          _buildTextField("Phone Number", controller: _phoneCtrl, isReadOnly: !_isEditingPersonal, icon: Icons.phone_outlined),
-          const SizedBox(height: 16),
-          _buildTextField("Emergency Contact", controller: _emergencyCtrl, isReadOnly: !_isEditingPersonal, icon: Icons.health_and_safety_outlined),
-          const SizedBox(height: 16),
-          _buildTextField("Residential Address", controller: _addressCtrl, isReadOnly: !_isEditingPersonal, icon: Icons.home_outlined, maxLines: 3),
-          
-          if (_isEditingPersonal) ...[
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _isSubmitting ? null : () => setState(() => _isEditingPersonal = false),
-                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), side: const BorderSide(color: Colors.redAccent), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                    child: Text("Cancel", style: GoogleFonts.inter(color: Colors.redAccent, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submitToHR,
-                    style: ElevatedButton.styleFrom(backgroundColor: kPrimaryGreen, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
-                    child: _isSubmitting 
-                      ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : Text("Submit to HR", style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-              ],
-            )
-          ]
-        ],
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-    );
-  }
-
-  Widget _buildOrganizationTab() {
-    return Container(
-      key: const ValueKey("Org"),
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: Colors.black.withValues(alpha: 0.03)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10, offset: const Offset(0, 4))]),
+      padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + bottomInset),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text("Employment Details", style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: kTextDark)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(8)),
-                child: Row(
-                  children: [
-                    const Icon(Icons.lock_rounded, size: 12, color: kTextMuted),
-                    const SizedBox(width: 4),
-                    Text("Read Only", style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: kTextMuted)),
-                  ],
-                ),
-              )
-            ],
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: _ProfileColors.border,
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
           ),
-          const Divider(height: 32),
-          _buildTextField("Department", initialValue: _department, isReadOnly: true, icon: Icons.domain_rounded),
           const SizedBox(height: 16),
-          _buildTextField("Job Title", initialValue: _jobTitle, isReadOnly: true, icon: Icons.work_outline_rounded),
+          Text(
+            'Update Password',
+            style: GoogleFonts.inter(
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              color: _ProfileColors.darkSlate,
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (_err != null) ...[
+            Text(
+              _err!,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _ProfileColors.roseText,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          TextField(
+            controller: _currentCtrl,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: 'Current Password',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _newCtrl,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: 'New Password',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _confirmCtrl,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: 'Confirm New Password',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
           const SizedBox(height: 16),
-          _buildTextField("Date of Joining", initialValue: _joiningDate, isReadOnly: true, icon: Icons.calendar_today_rounded),
-          const SizedBox(height: 16),
-          _buildTextField("Work Location / Mode", initialValue: _workMode, isReadOnly: true, icon: Icons.business_rounded),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSecurityTab() {
-    return Container(
-      key: const ValueKey("Security"),
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: Colors.black.withValues(alpha: 0.03)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10, offset: const Offset(0, 4))]),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text("Account Security", style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: kTextDark)),
-          const Divider(height: 32),
-          _buildTextField("Current Password", controller: _currentPassCtrl, isPassword: true, hint: "Enter current password"),
-          const SizedBox(height: 16),
-          _buildTextField("New Password", controller: _newPassCtrl, isPassword: true, hint: "Min 8 characters"),
-          const SizedBox(height: 16),
-          _buildTextField("Confirm Password", controller: _confirmPassCtrl, isPassword: true, hint: "Re-enter new password"),
-          const SizedBox(height: 24),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
+              onPressed: _saving ? null : _submit,
               style: ElevatedButton.styleFrom(
-                backgroundColor: kPrimaryGreen,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                disabledBackgroundColor: Colors.grey.withValues(alpha: 0.3),
+                backgroundColor: _ProfileColors.primaryTeal,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
-              onPressed: _isUpdatingPassword ? null : _updatePassword,
-              child: _isUpdatingPassword 
-                  ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation<Color>(Colors.white), strokeWidth: 2.5))
-                  : Text("Save New Password", style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Save New Password'),
             ),
-          )
+          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildTextField(String label, {String? initialValue, TextEditingController? controller, bool isReadOnly = false, bool isPassword = false, String? hint, IconData? icon, int maxLines = 1}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label.toUpperCase(), style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: kTextMuted, letterSpacing: 0.5)),
-        const SizedBox(height: 8),
-        TextFormField(
-          initialValue: initialValue,
-          controller: controller,
-          readOnly: isReadOnly,
-          obscureText: isPassword,
-          maxLines: maxLines,
-          style: GoogleFonts.inter(fontSize: 14, color: isReadOnly ? kTextMuted : kTextDark, fontWeight: isReadOnly ? FontWeight.w500 : FontWeight.w600),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: GoogleFonts.inter(color: Colors.black.withValues(alpha: 0.2)),
-            prefixIcon: icon != null ? Icon(icon, size: 20, color: isReadOnly ? Colors.black.withValues(alpha: 0.2) : kPrimaryGreen) : null,
-            filled: true,
-            fillColor: isReadOnly ? Colors.black.withValues(alpha: 0.02) : Colors.white,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.05))),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.05))),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kPrimaryGreen, width: 1.5)),
-          ),
-        ),
-      ],
     );
   }
 }
