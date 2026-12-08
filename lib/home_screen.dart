@@ -17,6 +17,7 @@ import 'attendance_screen.dart';
 import 'apply_leave_screen.dart';
 import 'tasks_screen.dart';
 import 'announcements_screen.dart';
+import 'chat_screen.dart';
 import 'package:logger/logger.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
@@ -48,33 +49,44 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: kMilkWhite,
-      body: Padding(
-        padding: const EdgeInsets.only(bottom: 28),
-        child: IndexedStack(index: _bottomNavIndex, children: _screens),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
+      body: IndexedStack(index: _bottomNavIndex, children: _screens),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: FloatingActionButton(
-        onPressed: () => setState(() => _bottomNavIndex = 0),
+        heroTag: 'floating_chat_btn',
+        tooltip: 'Team Chat',
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const ChatScreen()),
+          );
+        },
         backgroundColor: kPrimaryGreen,
-        elevation: 4,
+        elevation: 6,
         shape: const CircleBorder(),
-        child: const Icon(Icons.home_filled, color: Colors.white, size: 28),
+        child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 24),
       ),
-      bottomNavigationBar: BottomAppBar(
-        color: Colors.white,
-        shape: kIsWeb ? null : const CircularNotchedRectangle(),
-        notchMargin: 8.0,
-        elevation: 10,
-        child: SizedBox(
-          height: 60,
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          height: 68,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, -4),
+              ),
+            ],
+          ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildNavIcon(Icons.edit_calendar_rounded, 1), 
-              _buildNavIcon(Icons.task_alt_rounded, 2),
-              const SizedBox(width: 40), 
-              _buildNavIcon(Icons.calendar_today_rounded, 3), 
-              _buildNavIcon(Icons.person_rounded, 4),
+              _buildNavIcon(Icons.edit_calendar_rounded, 'Leave', 1),
+              _buildNavIcon(Icons.task_alt_rounded, 'Tasks', 2),
+              _buildNavIcon(Icons.home_filled, 'Home', 0),
+              _buildNavIcon(Icons.calendar_today_rounded, 'Attend', 3),
+              _buildNavIcon(Icons.person_rounded, 'Profile', 4),
             ],
           ),
         ),
@@ -82,11 +94,75 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildNavIcon(IconData icon, int index) {
-    bool isActive = _bottomNavIndex == index;
-    return IconButton(
-      icon: Icon(icon, color: isActive ? kPrimaryGreen : kTextMuted, size: 28),
-      onPressed: () => setState(() => _bottomNavIndex = index),
+  Widget _buildNavIcon(IconData icon, String label, int index) {
+    final bool isActive = _bottomNavIndex == index;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _bottomNavIndex = index),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: isActive ? 1.0 : 0.0, end: isActive ? 1.0 : 0.0),
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutBack,
+          builder: (context, t, _) {
+            final double liftY = -16.0 * t;
+            final double scale = 0.86 + (0.28 * t);
+            return Transform.translate(
+              offset: Offset(0, liftY),
+              child: Transform.scale(
+                scale: scale,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      width: isActive ? 48 : 36,
+                      height: isActive ? 48 : 36,
+                      decoration: BoxDecoration(
+                        color: isActive ? kPrimaryGreen : Colors.transparent,
+                        shape: BoxShape.circle,
+                        boxShadow: isActive
+                            ? [
+                                BoxShadow(
+                                  color: kPrimaryGreen.withValues(alpha: 0.35),
+                                  blurRadius: 14,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ]
+                            : const [],
+                      ),
+                      child: Icon(
+                        icon,
+                        color: isActive ? Colors.white : kTextMuted.withValues(alpha: 0.8),
+                        size: 24,
+                      ),
+                    ),
+                    AnimatedOpacity(
+                      opacity: isActive ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: isActive
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                label,
+                                style: GoogleFonts.inter(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: kPrimaryGreen,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -1048,31 +1124,31 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                         children: _buildActivityLog(currentData),
                       ),
                     ),
-                    const SizedBox(height: 140), 
+                    if (isViewingToday && displayedState != WorkState.checkedOut) ...[
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.05),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: _buildActionPanel(displayedState),
+                      ),
+                    ],
+                    const SizedBox(height: 96),
                   ]),
                 ),
               ),
             ],
           ),
-          if (isViewingToday && displayedState != WorkState.checkedOut)
-            Positioned(
-              bottom: 35, left: 20, right: 20,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(32), 
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                  child: Container(
-                    padding: const EdgeInsets.all(12), 
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.85),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 20, offset: const Offset(0, 10))]
-                    ),
-                    child: _buildActionPanel(displayedState),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
