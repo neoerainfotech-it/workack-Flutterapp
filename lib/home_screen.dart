@@ -16,6 +16,7 @@ import 'profile_screen.dart';
 import 'attendance_screen.dart';
 import 'apply_leave_screen.dart';
 import 'tasks_screen.dart';
+import 'wfh_screen.dart';
 import 'announcements_screen.dart';
 import 'package:logger/logger.dart';
 import 'package:intl/intl.dart';
@@ -1048,6 +1049,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                         children: _buildActivityLog(currentData),
                       ),
                     ),
+                    const SizedBox(height: 20),
+                    _buildWfhEntryCard(),
                     const SizedBox(height: 140), 
                   ]),
                 ),
@@ -1176,6 +1179,86 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         ],
       );
     }
+  }
+
+  Widget _buildWfhEntryCard() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.04)),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black12,
+            blurRadius: 10,
+            offset: Offset(0, 2),
+            spreadRadius: -5,
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const WfhScreen()),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: kPrimaryGreen.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.home_work_rounded,
+                    color: kPrimaryGreen,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Work From Home",
+                        style: GoogleFonts.inter(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: kTextDark,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        "Request remote work & view status",
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: kTextMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 16,
+                  color: kTextMuted,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildGridCard(String title, String mainValue, String subtitle, IconData icon) {
