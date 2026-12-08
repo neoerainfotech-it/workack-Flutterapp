@@ -8,7 +8,6 @@ import 'constants.dart';
 import 'onboarding_screen.dart';
 import 'login_screen.dart';
 import 'permission_screen.dart'; // Mapped for multi-tenant hardware verification steps
-import 'home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,10 +66,6 @@ class SplashScreen extends StatefulWidget {
     required this.isLoggedIn,
   });
 
-  // 🟢 FIXED: Removed 'const' because building state contexts dynamically cannot be evaluated compile-time
-  @override
-  Widget build(BuildContext context) => _SplashScreenState().build(context); 
-  
   @override
   State<SplashScreen> createState() => _SplashScreenState();
 }
@@ -124,7 +119,7 @@ class _SplashScreenState extends State<SplashScreen> {
             Container(
               width: 100, height: 100,
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.15),
+                color: Colors.white.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
               child: Container(
@@ -133,7 +128,7 @@ class _SplashScreenState extends State<SplashScreen> {
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.2),
+                      color: Colors.black.withValues(alpha: 0.2),
                       blurRadius: 20,
                       offset: const Offset(0, 8),
                     ),

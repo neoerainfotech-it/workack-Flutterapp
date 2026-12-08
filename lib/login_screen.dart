@@ -10,7 +10,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:ui'; 
 import 'constants.dart';
-import 'home_screen.dart'; 
 import 'permission_screen.dart'; // 🟢 ADD THIS IMPORT
 
 class LoginScreen extends StatefulWidget {
@@ -251,7 +250,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message, style: GoogleFonts.inter(fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        backgroundColor: kTextDark.withOpacity(0.9),
+        backgroundColor: kTextDark.withValues(alpha: 0.9),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
         duration: const Duration(seconds: 3),
@@ -268,7 +267,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       filled: true,
       fillColor: const Color(0xFFF8FAFC),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.black.withOpacity(0.05))),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.05))),
       focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kPrimaryGreen, width: 2)),
     );
   }
@@ -285,12 +284,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           Positioned(
             top: -100,
             right: -50,
-            child: _buildBackgroundOrb(250, kPrimaryGreen.withOpacity(0.15)),
+            child: _buildBackgroundOrb(250, kPrimaryGreen.withValues(alpha: 0.15)),
           ),
           Positioned(
             bottom: -50,
             left: -100,
-            child: _buildBackgroundOrb(300, kSecondaryGreen.withOpacity(0.1)),
+            child: _buildBackgroundOrb(300, kSecondaryGreen.withValues(alpha: 0.1)),
           ),
           
           SafeArea(
@@ -320,10 +319,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(24),
-                                      border: Border.all(color: Colors.black.withOpacity(0.03)),
+                                      border: Border.all(color: Colors.black.withValues(alpha: 0.03)),
                                       boxShadow: [
                                         BoxShadow(
-                                          color: Colors.black.withOpacity(0.04),
+                                          color: Colors.black.withValues(alpha: 0.04),
                                           blurRadius: 24,
                                           offset: const Offset(0, 8),
                                         ),
@@ -399,7 +398,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                                       padding: EdgeInsets.zero,
                                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                                       elevation: 8,
-                                                      shadowColor: kPrimaryGreen.withOpacity(0.3),
+                                                      shadowColor: kPrimaryGreen.withValues(alpha: 0.3),
                                                     ),
                                                     child: Ink(
                                                       decoration: BoxDecoration(
@@ -467,7 +466,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
             boxShadow: [
-              BoxShadow(color: kPrimaryGreen.withOpacity(0.2), blurRadius: 20, offset: const Offset(0, 10)),
+              BoxShadow(color: kPrimaryGreen.withValues(alpha: 0.2), blurRadius: 20, offset: const Offset(0, 10)),
             ],
           ),
           child: ClipRRect(

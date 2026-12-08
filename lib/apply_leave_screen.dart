@@ -1,753 +1,2188 @@
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:intl/intl.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'constants.dart';
+
 import 'api_constants.dart';
 
+// =============================================================================
+// WORKACK DESIGN TOKENS
+// =============================================================================
+
+class _LeaveColors {
+  static const Color primaryTeal = Color(0xFF135D58);
+  static const Color emerald = Color(0xFF10B981);
+  static const Color darkSlate = Color(0xFF0F172A);
+  static const Color mutedSlate = Color(0xFF64748B);
+  static const Color border = Color(0xFFE2E8F0);
+  static const Color subtleBorder = Color(0xFFEEF2F5);
+  static const Color softBackground = Color(0xFFF8FAFC);
+
+  static const Color emeraldBg = Color(0xFFECFDF5);
+  static const Color emeraldText = Color(0xFF065F46);
+  static const Color emeraldBorder = Color(0xFFA7F3D0);
+
+  static const Color amberBg = Color(0xFFFFFBEB);
+  static const Color amberText = Color(0xFF92400E);
+  static const Color amberBorder = Color(0xFFFDE68A);
+
+  static const Color roseBg = Color(0xFFFFF1F2);
+  static const Color roseText = Color(0xFFBE123C);
+  static const Color roseBorder = Color(0xFFFECDD3);
+}
+
+// =============================================================================
+// TYPED MODELS
+// =============================================================================
+
+enum LeavePeriodFilter {
+  all('ALL'),
+  today('Today'),
+  thisWeek('This Week'),
+  thisMonth('This Month'),
+  custom('Custom Range');
+
+  const LeavePeriodFilter(this.label);
+  final String label;
+}
+
+class LeaveBalance {
+  final String type;
+  final int total;
+  final int used;
+  final int available;
+  final int pending;
+
+  const LeaveBalance({
+    required this.type,
+    required this.total,
+    required this.used,
+    required this.available,
+    required this.pending,
+  });
+
+  double get usedPct => total > 0 ? (used / total).clamp(0.0, 1.0) : 0.0;
+}
+
+class LeaveRequestModel {
+  final String id;
+  final String leaveType;
+  final String startDate;
+  final String endDate;
+  final DateTime? startDateRaw;
+  final DateTime? endDateRaw;
+  final int totalDays;
+  final String duration;
+  final String reason;
+  final String status;
+  final String submittedDate;
+  final String approver;
+
+  const LeaveRequestModel({
+    required this.id,
+    required this.leaveType,
+    required this.startDate,
+    required this.endDate,
+    this.startDateRaw,
+    this.endDateRaw,
+    required this.totalDays,
+    required this.duration,
+    required this.reason,
+    required this.status,
+    required this.submittedDate,
+    this.approver = 'Admin / HR',
+  });
+
+  factory LeaveRequestModel.fromJson(Map<String, dynamic> json) {
+    final rawStart = (json['startDateRaw'] ?? json['start_date'] ?? json['startDate'] ?? '').toString();
+    final rawEnd = (json['endDateRaw'] ?? json['end_date'] ?? json['endDate'] ?? '').toString();
+    final parsedStart = DateTime.tryParse(rawStart);
+    final parsedEnd = DateTime.tryParse(rawEnd);
+
+    final days = int.tryParse((json['total_days'] ?? json['days'] ?? 0).toString()) ??
+        ((parsedStart != null && parsedEnd != null)
+            ? math.max(1, parsedEnd.difference(parsedStart).inDays + 1)
+            : 1);
+
+    final fmt = DateFormat('dd MMM yyyy');
+    final startDisplay = parsedStart != null ? fmt.format(parsedStart) : rawStart;
+    final endDisplay = parsedEnd != null ? fmt.format(parsedEnd) : rawEnd;
+
+    final rawCreated = (json['submittedDate'] ?? json['created_at'] ?? '').toString();
+    final parsedCreated = DateTime.tryParse(rawCreated);
+    final submittedDisplay = parsedCreated != null
+        ? fmt.format(parsedCreated)
+        : (rawCreated.isNotEmpty ? rawCreated : '—');
+
+    final rawStatus = (json['status'] ?? 'Pending').toString().trim();
+    final normalizedStatus = rawStatus.isEmpty
+        ? 'Pending'
+        : '${rawStatus[0].toUpperCase()}${rawStatus.substring(1).toLowerCase()}';
+
+    return LeaveRequestModel(
+      id: (json['id'] ?? json['request_id'] ?? '').toString(),
+      leaveType: (json['leaveType'] ?? json['leave_type'] ?? 'Leave').toString(),
+      startDate: startDisplay,
+      endDate: endDisplay,
+      startDateRaw: parsedStart,
+      endDateRaw: parsedEnd,
+      totalDays: days,
+      duration: (json['duration'] ?? '$days ${days == 1 ? 'Day' : 'Days'}').toString(),
+      reason: (json['reason'] ?? '').toString(),
+      status: normalizedStatus,
+      submittedDate: submittedDisplay,
+      approver: (json['approverName'] ?? json['approver'] ?? json['approved_by'] ?? 'Admin / HR').toString(),
+    );
+  }
+}
+
+class LeaveUserProfile {
+  final String name;
+  final String title;
+  final String department;
+  final String roleName;
+  final String? joiningDate;
+
+  const LeaveUserProfile({
+    this.name = 'User',
+    this.title = 'Employee',
+    this.department = 'Operations',
+    this.roleName = 'Employee',
+    this.joiningDate,
+  });
+
+  bool get isCfo => roleName.toUpperCase() == 'CFO';
+}
+
+class LeaveDashboardData {
+  final List<LeaveRequestModel> requests;
+  final List<LeaveBalance> balances;
+  final LeaveUserProfile user;
+  final String? joiningDate;
+
+  const LeaveDashboardData({
+    required this.requests,
+    required this.balances,
+    required this.user,
+    this.joiningDate,
+  });
+}
+
+// =============================================================================
+// REPOSITORY INTERFACE & LIVE BACKEND IMPLEMENTATION
+// =============================================================================
+
+abstract class LeaveRepository {
+  Future<LeaveDashboardData> getMyLeaves();
+
+  Future<void> submitLeaveRequest({
+    required String leaveType,
+    required DateTime startDate,
+    required DateTime endDate,
+    required int totalDays,
+    required String reason,
+  });
+
+  Future<void> cancelLeaveRequest(String requestId);
+}
+
+class HttpLeaveRepository implements LeaveRepository {
+  final http.Client _client;
+
+  HttpLeaveRepository({http.Client? client}) : _client = client ?? http.Client();
+
+  @override
+  Future<LeaveDashboardData> getMyLeaves() async {
+    final prefs = await SharedPreferences.getInstance();
+    final empId = prefs.getString('emp_id');
+    final companyId = prefs.getString('company_id') ?? '0';
+    final savedName = prefs.getString('full_name') ?? 'User';
+
+    if (empId == null || empId.isEmpty) {
+      throw Exception('Session expired. Please log in again.');
+    }
+
+    final historyRes = await _client
+        .post(
+          Uri.parse(ApiConstants.getLeaveHistory),
+          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: {'emp_id': empId},
+        )
+        .timeout(const Duration(seconds: 20));
+
+    if (historyRes.statusCode != 200) {
+      throw Exception('Server error (${historyRes.statusCode}) while loading leaves.');
+    }
+
+    final cleanHistory = historyRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final historyJson = jsonDecode(cleanHistory);
+    if (historyJson is! Map<String, dynamic> || historyJson['status'] != 'success') {
+      final msg = (historyJson is Map ? historyJson['message'] : null)?.toString();
+      throw Exception(msg ?? 'Failed to load leave history.');
+    }
+
+    final rawList = (historyJson['data'] as List<dynamic>? ?? []);
+    final requests = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(LeaveRequestModel.fromJson)
+        .toList()
+      ..sort((a, b) {
+        final da = a.startDateRaw ?? DateTime(1970);
+        final db = b.startDateRaw ?? DateTime(1970);
+        return db.compareTo(da);
+      });
+
+    final int allocatedLeaves =
+        int.tryParse((historyJson['allocated_leaves'] ?? 12).toString()) ?? 12;
+
+    // Build balances from backend map if provided, otherwise derive from real DB requests
+    final List<LeaveBalance> balances = [];
+    if (historyJson['balances'] is Map<String, dynamic>) {
+      final bMap = historyJson['balances'] as Map<String, dynamic>;
+      bMap.forEach((type, raw) {
+        if (raw is Map<String, dynamic>) {
+          final total = (raw['total'] as num?)?.toInt() ?? 0;
+          final used = (raw['used'] as num?)?.toInt() ?? 0;
+          final pending = (raw['pending'] as num?)?.toInt() ?? 0;
+          final available = (raw['available'] as num?)?.toInt() ?? math.max(0, total - used);
+          balances.add(LeaveBalance(
+            type: type,
+            total: total,
+            used: used,
+            available: available,
+            pending: pending,
+          ));
+        }
+      });
+    } else {
+      balances.addAll(_deriveBalancesFromRequests(requests, allocatedLeaves));
+    }
+
+    LeaveUserProfile userProfile = LeaveUserProfile(name: savedName);
+    String? joiningDate;
+
+    try {
+      final profileRes = await _client
+          .post(
+            Uri.parse(ApiConstants.getProfile),
+            headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: {'emp_id': empId, 'company_id': companyId},
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (profileRes.statusCode == 200) {
+        final cleanProfile = profileRes.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+        final profileJson = jsonDecode(cleanProfile);
+        if (profileJson is Map<String, dynamic> &&
+            profileJson['data'] is Map<String, dynamic>) {
+          final p = profileJson['data'] as Map<String, dynamic>;
+          joiningDate = (p['joiningDate'] ?? p['joining_date'] ?? p['date_of_joining'])?.toString();
+          userProfile = LeaveUserProfile(
+            name: (p['fullName'] ?? p['full_name'] ?? savedName).toString(),
+            title: (p['jobTitle'] ?? p['job_title'] ?? 'Employee').toString(),
+            department: (p['department'] ?? 'Operations').toString(),
+            roleName: (p['role'] ?? p['jobTitle'] ?? 'Employee').toString(),
+            joiningDate: joiningDate,
+          );
+        }
+      }
+    } catch (_) {}
+
+    return LeaveDashboardData(
+      requests: requests,
+      balances: balances,
+      user: userProfile,
+      joiningDate: joiningDate,
+    );
+  }
+
+  List<LeaveBalance> _deriveBalancesFromRequests(
+    List<LeaveRequestModel> requests,
+    int allocatedTotal,
+  ) {
+    int approvedDays = 0;
+    int pendingDays = 0;
+
+    final Map<String, int> usedByType = {};
+    final Map<String, int> pendingByType = {};
+
+    for (final r in requests) {
+      final s = r.status.toLowerCase();
+      if (s == 'approved') {
+        approvedDays += r.totalDays;
+        usedByType[r.leaveType] = (usedByType[r.leaveType] ?? 0) + r.totalDays;
+      } else if (s == 'pending') {
+        pendingDays += r.totalDays;
+        pendingByType[r.leaveType] = (pendingByType[r.leaveType] ?? 0) + r.totalDays;
+      }
+    }
+
+    final remaining = math.max(0, allocatedTotal - approvedDays);
+    final result = <LeaveBalance>[
+      LeaveBalance(
+        type: 'Annual Leave Pool',
+        total: allocatedTotal,
+        used: approvedDays,
+        available: remaining,
+        pending: pendingDays,
+      ),
+    ];
+
+    final seenTypes = {...usedByType.keys, ...pendingByType.keys};
+    for (final t in seenTypes) {
+      final u = usedByType[t] ?? 0;
+      final p = pendingByType[t] ?? 0;
+      result.add(LeaveBalance(
+        type: t,
+        total: math.max(u + p, 1),
+        used: u,
+        available: 0,
+        pending: p,
+      ));
+    }
+
+    return result;
+  }
+
+  @override
+  Future<void> submitLeaveRequest({
+    required String leaveType,
+    required DateTime startDate,
+    required DateTime endDate,
+    required int totalDays,
+    required String reason,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final empId = prefs.getString('emp_id');
+    if (empId == null || empId.isEmpty) {
+      throw Exception('Session expired. Please log in again.');
+    }
+
+    final res = await _client
+        .post(
+          Uri.parse(ApiConstants.applyLeave),
+          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: {
+            'emp_id': empId,
+            'leave_type': leaveType,
+            'start_date': DateFormat('yyyy-MM-dd').format(startDate),
+            'end_date': DateFormat('yyyy-MM-dd').format(endDate),
+            'total_days': totalDays.toString(),
+            'reason': reason,
+          },
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (res.statusCode != 200) {
+      throw Exception('Server error (${res.statusCode}). Please try again.');
+    }
+
+    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final data = jsonDecode(clean);
+    if (data is! Map || data['status'] != 'success') {
+      throw Exception((data is Map ? data['message'] : null)?.toString() ??
+          'Failed to submit leave request.');
+    }
+  }
+
+  @override
+  Future<void> cancelLeaveRequest(String requestId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final empId = prefs.getString('emp_id');
+    if (empId == null || empId.isEmpty) {
+      throw Exception('Session expired. Please log in again.');
+    }
+
+    final res = await _client
+        .post(
+          Uri.parse('${ApiConstants.baseUrl}cancel_leave.php'),
+          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: {'emp_id': empId, 'leave_id': requestId, 'id': requestId},
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (res.statusCode != 200) {
+      throw Exception('Cancel endpoint unavailable (${res.statusCode}).');
+    }
+
+    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    final data = jsonDecode(clean);
+    if (data is! Map || data['status'] != 'success') {
+      throw Exception((data is Map ? data['message'] : null)?.toString() ??
+          'Failed to cancel leave request.');
+    }
+  }
+}
+
+// =============================================================================
+// APPLY LEAVE SCREEN (FULL LEAVE MANAGEMENT)
+// =============================================================================
+
 class ApplyLeaveScreen extends StatefulWidget {
-  const ApplyLeaveScreen({super.key});
+  final LeaveRepository? repository;
+
+  const ApplyLeaveScreen({super.key, this.repository});
 
   @override
   State<ApplyLeaveScreen> createState() => _ApplyLeaveScreenState();
 }
 
 class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
-  final _formKey = GlobalKey<FormState>();
-  
-  // Form State
-  String? _selectedLeaveType;
-  DateTime? _startDate;
-  DateTime? _endDate;
-  final TextEditingController _reasonController = TextEditingController();
-  
-  // Logic State
-  int _calculatedDays = 0;
-  bool _isDateError = false;
-  bool _isSubmitting = false;
-  
-  // 👇 THE FIX: Dynamic Leave Balances 👇
-  int _allocatedLeaves = 12; // Total given by admin (Default 12)
-  int _usedLeaves = 0;       // Calculated from history
-  int _remainingLeaveBalance = 12; 
-  int _unpaidLeaves = 0;
+  late final LeaveRepository _repo;
 
-  List<dynamic> _leaveHistory = [];
-  bool _isLoadingHistory = true;
+  List<LeaveBalance> _balances = const [];
+  List<LeaveRequestModel> _requests = const [];
+  LeaveUserProfile _user = const LeaveUserProfile();
+  String? _joiningDate;
 
-  Timer? _backgroundRefreshTimer;
+  bool _isLoading = true;
+  String? _errorMessage;
+
+  // Filters
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  String _statusFilter = 'All';
+  LeavePeriodFilter _datePeriod = LeavePeriodFilter.all;
+  DateTimeRange? _customRange;
+
+  // Calendar month navigation
+  late int _calendarYear;
+  late int _calendarMonth;
+
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
-    _fetchLeaveHistory(); // Initial loud load
-    
-    // 👇 2. Start checking the server quietly every 10 seconds
-    _backgroundRefreshTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
-      if (mounted) {
-        _fetchLeaveHistory(isSilent: true); 
-      }
+    _repo = widget.repository ?? HttpLeaveRepository();
+    final now = DateTime.now();
+    _calendarYear = now.year;
+    _calendarMonth = now.month;
+
+    _loadData();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _loadData(silent: true);
     });
   }
 
   @override
   void dispose() {
-    _reasonController.dispose();
-    _backgroundRefreshTimer?.cancel(); // 👇 3. Stop the timer when leaving the screen!
+    _refreshTimer?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
-  // --- LOGIC: Date Calculation ---
-  void _calculateDays() {
-    if (_startDate != null && _endDate != null) {
-      if (_endDate!.isBefore(_startDate!)) {
+  Future<void> _loadData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
+    try {
+      final data = await _repo.getMyLeaves();
+      if (!mounted) return;
+      setState(() {
+        _requests = data.requests;
+        _balances = data.balances;
+        _user = data.user;
+        _joiningDate = data.joiningDate;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (!silent) {
         setState(() {
-          _isDateError = true;
-          _calculatedDays = 0;
-        });
-      } else {
-        setState(() {
-          _isDateError = false;
-          _calculatedDays = _endDate!.difference(_startDate!).inDays + 1; 
+          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _isLoading = false;
         });
       }
-    } else {
-      setState(() {
-        _isDateError = false;
-        _calculatedDays = 0;
-      });
     }
   }
 
-  Future<void> _selectDate(BuildContext context, bool isStart) async {
-    final DateTime? picked = await showDatePicker(
+  String _greeting() {
+    final hrs = DateTime.now().hour;
+    if (hrs < 12) return 'Good morning';
+    if (hrs < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  List<LeaveRequestModel> _filteredRequests() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final weekEnd = weekStart.add(const Duration(days: 6));
+
+    return _requests.where((r) {
+      if (_statusFilter != 'All' &&
+          r.status.toLowerCase() != _statusFilter.toLowerCase()) {
+        return false;
+      }
+
+      if (_searchQuery.isNotEmpty) {
+        final q = _searchQuery.toLowerCase();
+        final match = r.id.toLowerCase().contains(q) ||
+            r.leaveType.toLowerCase().contains(q) ||
+            r.reason.toLowerCase().contains(q) ||
+            r.approver.toLowerCase().contains(q);
+        if (!match) return false;
+      }
+
+      if (_datePeriod != LeavePeriodFilter.all) {
+        final d = r.startDateRaw;
+        if (d == null) return false;
+        final itemDate = DateTime(d.year, d.month, d.day);
+
+        switch (_datePeriod) {
+          case LeavePeriodFilter.all:
+            break;
+          case LeavePeriodFilter.today:
+            if (itemDate != today) return false;
+            break;
+          case LeavePeriodFilter.thisWeek:
+            if (itemDate.isBefore(weekStart) || itemDate.isAfter(weekEnd)) {
+              return false;
+            }
+            break;
+          case LeavePeriodFilter.thisMonth:
+            if (itemDate.year != today.year || itemDate.month != today.month) {
+              return false;
+            }
+            break;
+          case LeavePeriodFilter.custom:
+            if (_customRange != null) {
+              final start = DateTime(_customRange!.start.year,
+                  _customRange!.start.month, _customRange!.start.day);
+              final end = DateTime(_customRange!.end.year,
+                  _customRange!.end.month, _customRange!.end.day);
+              if (itemDate.isBefore(start) || itemDate.isAfter(end)) {
+                return false;
+              }
+            }
+            break;
+        }
+      }
+
+      return true;
+    }).toList();
+  }
+
+  Future<void> _pickCustomRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
       context: context,
-      initialDate: isStart ? (_startDate ?? DateTime.now()) : (_endDate ?? _startDate ?? DateTime.now()),
-      firstDate: DateTime.now().subtract(const Duration(days: 30)), 
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 1, 12, 31),
+      initialDateRange: _customRange ??
+          DateTimeRange(
+            start: DateTime(now.year, now.month, 1),
+            end: now,
+          ),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(primary: kPrimaryGreen, onPrimary: Colors.white, onSurface: Colors.black),
+            colorScheme: const ColorScheme.light(
+              primary: _LeaveColors.primaryTeal,
+              onPrimary: Colors.white,
+              surface: Colors.white,
+              onSurface: _LeaveColors.darkSlate,
+            ),
           ),
           child: child!,
         );
       },
     );
-
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
-        if (isStart) {
-          _startDate = picked;
-          if (_endDate != null && _endDate!.isBefore(_startDate!)) {
-            _endDate = _startDate;
-          }
-        } else {
-          _endDate = picked;
-        }
+        _customRange = picked;
+        _datePeriod = LeavePeriodFilter.custom;
       });
-      _calculateDays();
     }
   }
 
-  // --- LOGIC: Real Submission to MySQL ---
-  Future<void> _submitRequest() async {
-    if (_formKey.currentState!.validate()) {
-      if (_isDateError || _calculatedDays <= 0) {
-        _showSnackBar("Please select a valid date range.", isError: true);
-        return;
-      }
-      
-      
-
-      setState(() => _isSubmitting = true);
-      
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final String? empId = prefs.getString('emp_id');
-
-        if (empId == null) {
-          _showSnackBar("Session expired. Please log in again.", isError: true);
-          setState(() => _isSubmitting = false);
-          return;
-        }
-
-        final String formattedStart = DateFormat('yyyy-MM-dd').format(_startDate!);
-        final String formattedEnd = DateFormat('yyyy-MM-dd').format(_endDate!);
-
-        final response = await http.post(
-          Uri.parse(ApiConstants.applyLeave),
-          headers: {"Content-Type": "application/x-www-form-urlencoded"},
-          body: {
-            'emp_id': empId,
-            'leave_type': _selectedLeaveType!,
-            'start_date': formattedStart,
-            'end_date': formattedEnd,
-            'total_days': _calculatedDays.toString(),
-            'reason': _reasonController.text.trim(),
-          },
-        ).timeout(const Duration(seconds: 15));
-
-        if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          if (data['status'] == 'success') {
-            _showSnackBar("Leave request submitted successfully! Awaiting Admin approval.", isError: false);
-            _resetForm();
-            _fetchLeaveHistory(); // Instantly fetch history to reduce balance UI!
-          } else {
-            _showSnackBar(data['message'] ?? "Failed to submit request.", isError: true);
-          }
-        } else {
-          _showSnackBar("Server error. Please try again later.", isError: true);
-        }
-      } catch (e) {
-        debugPrint("🛑 Leave Submission Error: $e");
-        _showSnackBar("Network error. Please check your connection.", isError: true);
-      } finally {
-        if (mounted) {
-          setState(() => _isSubmitting = false);
-        }
-      }
+  Future<void> _openApplyLeaveModal() async {
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ApplyLeaveModalSheet(
+        repository: _repo,
+        joiningDate: _joiningDate,
+      ),
+    );
+    if (submitted == true && mounted) {
+      _showToast('Leave request submitted successfully!', isError: false);
+      await _loadData();
     }
   }
 
-  // 👇 4. Add the 'isSilent' parameter
-  Future<void> _fetchLeaveHistory({bool isSilent = false}) async {
-    // Only show the loading spinner if it is NOT a silent background refresh
-    if (!isSilent) {
-      setState(() => _isLoadingHistory = true);
-    }
-    
+  Future<void> _cancelRequest(String id) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final String? empId = prefs.getString('emp_id');
-
-      if (empId == null) {
-        if (!isSilent) setState(() => _isLoadingHistory = false);
-        return;
-      }
-
-      final response = await http.post(
-        Uri.parse(ApiConstants.getLeaveHistory), 
-        headers: {"Content-Type": "application/x-www-form-urlencoded"}, 
-        body: {
-          'emp_id': empId 
-        },
-      );
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['status'] == 'success') {
-          setState(() {
-            _leaveHistory = data['data'];
-            
-            // Automatically Calculate Remaining Leaves
-            _allocatedLeaves = data['allocated_leaves'] ?? 12; 
-            
-            _usedLeaves = 0;
-            for (var leave in _leaveHistory) {
-              String status = (leave['status'] ?? '').toString().toLowerCase();
-              if (status != 'rejected') {
-                _usedLeaves += int.tryParse(leave['total_days'].toString()) ?? 0;
-              }
-            }
-            
-            // 👇 ENTERPRISE MATH FIX 👇
-            _remainingLeaveBalance = _allocatedLeaves - _usedLeaves;
-            
-            if (_remainingLeaveBalance < 0) {
-              // If it's negative, convert the negative number to a positive Unpaid count!
-              _unpaidLeaves = _remainingLeaveBalance.abs(); 
-              _remainingLeaveBalance = 0; // Lock paid balance at 0
-            } else {
-              _unpaidLeaves = 0;
-            }
-          });
-        } else {
-          if (!isSilent) _showSnackBar("History Error: ${data['message']}", isError: true);
-        }
-      } else {
-        if (!isSilent) _showSnackBar("Server Error: ${response.statusCode}", isError: true);
-      }
+      await _repo.cancelLeaveRequest(id);
+      if (!mounted) return;
+      _showToast('Leave request cancelled.', isError: false);
+      await _loadData();
     } catch (e) {
-      debugPrint("Error fetching leave history: $e");
-      if (!isSilent) _showSnackBar("Failed to load history. Check your internet.", isError: true);
-    } finally {
-      if (mounted && !isSilent) {
-        setState(() => _isLoadingHistory = false);
-      }
+      if (!mounted) return;
+      _showToast(e.toString().replaceFirst('Exception: ', ''), isError: true);
     }
   }
 
-  void _resetForm() {
-    setState(() {
-      _selectedLeaveType = null;
-      _startDate = null;
-      _endDate = null;
-      _calculatedDays = 0;
-      _isDateError = false;
-      _reasonController.clear();
-      _formKey.currentState?.reset();
-    });
+  void _openDetailModal(LeaveRequestModel req) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _LeaveDetailModalSheet(
+        request: req,
+        onCancel: req.status == 'Pending'
+            ? () {
+                Navigator.of(context).pop();
+                _cancelRequest(req.id);
+              }
+            : null,
+      ),
+    );
   }
 
-  void _showSnackBar(String message, {required bool isError}) {
+  void _showToast(String message, {required bool isError}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Row(
-          children: [
-            Icon(isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded, color: Colors.white),
-            const SizedBox(width: 12),
-            Expanded(child: Text(message, style: GoogleFonts.inter(fontWeight: FontWeight.w600))),
-          ],
+        content: Text(
+          message,
+          style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.white),
         ),
-        backgroundColor: isError ? Colors.redAccent : kPrimaryGreen,
+        backgroundColor: isError ? _LeaveColors.roseText : _LeaveColors.primaryTeal,
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.only(bottom: 80, left: 20, right: 20),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F9),
-      body: SafeArea(
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-            // --- HEADER ---
-            SliverAppBar(
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              pinned: false,
-              title: Text("Leave Application", style: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w800, color: kTextDark, letterSpacing: -0.5)),
-            ),
+    final poolBalance = _balances.isNotEmpty ? _balances.first : null;
+    final totalAllocated = poolBalance?.total ?? 0;
+    final totalUsed = poolBalance?.used ?? 0;
+    final totalAvailable = poolBalance?.available ?? 0;
+    final utilizationPct =
+        totalAllocated > 0 ? ((totalUsed / totalAllocated) * 100).roundToDouble() : 0.0;
 
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      if (constraints.maxWidth > 800) {
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 2, 
-                              child: Column(
-                                children: [
-                                  _buildFormCard(),
-                                  const SizedBox(height: 32),
-                                  _buildHistorySection(), 
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 24),
-                            Expanded(flex: 1, child: _buildBalanceCard()),
-                          ],
-                        );
-                      } else {
-                        return Column(
-                          children: [
-                            _buildBalanceCard(),
-                            const SizedBox(height: 24),
-                            _buildFormCard(),
-                            const SizedBox(height: 32),
-                            _buildHistorySection(),
-                          ],
-                        );
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 100), // Navigation Bar Padding
-                ]),
+    final filtered = _filteredRequests();
+    final approvedList =
+        _requests.where((r) => r.status.toLowerCase() == 'approved').toList();
+
+    return Scaffold(
+      backgroundColor: _LeaveColors.softBackground,
+      body: SafeArea(
+        child: RefreshIndicator(
+          color: _LeaveColors.primaryTeal,
+          onRefresh: () => _loadData(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            children: [
+              _buildHeroCard(
+                totalAllocated: totalAllocated,
+                totalAvailable: totalAvailable,
+                totalUsed: totalUsed,
+                utilizationPct: utilizationPct,
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              if (_errorMessage != null) _buildErrorBanner(),
+              if (_balances.isNotEmpty) ...[
+                _buildBalancesGrid(),
+                const SizedBox(height: 16),
+              ],
+              _buildUpcomingTimeOffCard(approvedList),
+              const SizedBox(height: 16),
+              _buildLeaveCalendarCard(),
+              const SizedBox(height: 16),
+              _buildRequestsLogCard(filtered),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  // =========================================================================
-  // WIDGET: BALANCE CARD
-  // =========================================================================
-  Widget _buildBalanceCard() {
+  // ===========================================================================
+  // 1. HERO — LEAVE COMMAND HEADER
+  // ===========================================================================
+
+  Widget _buildHeroCard({
+    required int totalAllocated,
+    required int totalAvailable,
+    required int totalUsed,
+    required double utilizationPct,
+  }) {
+    final roleLine = _user.isCfo
+        ? 'Executive • Finance'
+        : '${_user.title} • ${_user.department}';
+
     return Container(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 20, offset: const Offset(0, 10))],
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _LeaveColors.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A0F172A),
+            blurRadius: 24,
+            offset: Offset(0, 8),
+          ),
+        ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.scale_rounded, color: kPrimaryGreen, size: 20),
-              const SizedBox(width: 8),
-              Text("Your Balance", style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: kTextDark)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text("Annual Paid Leave", style: GoogleFonts.inter(fontSize: 13, color: kTextMuted, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 32),
-          
-          // Circular Balance Indicator
-          // Circular Balance Indicator
-          SizedBox(
-            width: 140,
-            height: 140,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                CircularProgressIndicator(
-                  value: _allocatedLeaves > 0 ? _remainingLeaveBalance / _allocatedLeaves : 0, 
-                  strokeWidth: 8,
-                  backgroundColor: kPrimaryGreen.withValues(alpha: 0.1),
-                  valueColor: const AlwaysStoppedAnimation<Color>(kPrimaryGreen),
-                  strokeCap: StrokeCap.round,
-                ),
-                Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text("$_remainingLeaveBalance", style: GoogleFonts.inter(fontSize: 36, fontWeight: FontWeight.w800, color: kTextDark, height: 1.0)),
-                      const SizedBox(height: 4),
-                      Text("out of $_allocatedLeaves", style: GoogleFonts.inter(fontSize: 11, color: kTextMuted, fontWeight: FontWeight.w600)),
-                    ],
+              const Icon(Icons.flight_takeoff_rounded,
+                  size: 16, color: _LeaveColors.primaryTeal),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${_greeting().toUpperCase()}, ${_user.name.toUpperCase()}',
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                    color: _LeaveColors.primaryTeal,
                   ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            roleLine.toUpperCase(),
+            style: GoogleFonts.inter(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+              color: _LeaveColors.primaryTeal,
             ),
           ),
-          
-          // 👇 NEW: UNPAID LEAVE TRACKER BADGE 👇
-          if (_unpaidLeaves > 0) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.orange.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
-              ),
-              child: Text(
-                "$_unpaidLeaves Unpaid Day(s) Taken (LOP)",
-                style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.orange.shade800),
-              ),
+          const SizedBox(height: 6),
+          Text(
+            _user.isCfo ? 'CFO TIME OFF & LEAVE' : 'MY LEAVE MANAGEMENT',
+            style: GoogleFonts.inter(
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.4,
+              color: _LeaveColors.darkSlate,
             ),
-          ],
-          // 👆 END NEW BADGE 👆
-          
-          const SizedBox(height: 32),
-          
-          // Policy Note
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.02), borderRadius: BorderRadius.circular(16), border: const Border(left: BorderSide(color: kPrimaryGreen, width: 4))),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text("Policy Note:", style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: kTextDark)),
-                const SizedBox(height: 8),
-                _buildPolicyBullet("Sick leave requires a certificate if exceeding 2 days."),
-                const SizedBox(height: 4),
-                _buildPolicyBullet("Annual leave must be applied 1 week in advance."),
-              ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Manage your personal leave balances, track submitted requests, and review approval history.',
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: _LeaveColors.mutedSlate,
+              height: 1.4,
             ),
-          )
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Text(
+                '${DateTime.now().year} LEAVE CYCLE',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _LeaveColors.mutedSlate,
+                ),
+              ),
+              const Text('•', style: TextStyle(color: _LeaveColors.mutedSlate)),
+              Text(
+                '$totalAllocated TOTAL DAYS',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: _LeaveColors.darkSlate,
+                ),
+              ),
+              const Text('•', style: TextStyle(color: _LeaveColors.mutedSlate)),
+              Text(
+                '$totalAvailable DAYS REMAINING',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: _LeaveColors.emeraldText,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _openApplyLeaveModal,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(
+                    'Apply Leave',
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _LeaveColors.primaryTeal,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _LeaveColors.softBackground,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _LeaveColors.subtleBorder),
+                ),
+                child: Row(
+                  children: [
+                    _UtilizationRing(percent: utilizationPct),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'UTILIZATION',
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            color: _LeaveColors.darkSlate,
+                          ),
+                        ),
+                        Text(
+                          '$totalUsed Days Used',
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: _LeaveColors.emerald,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildPolicyBullet(String text) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(padding: EdgeInsets.only(top: 6.0, right: 8.0), child: CircleAvatar(radius: 3, backgroundColor: kTextMuted)),
-        Expanded(child: Text(text, style: GoogleFonts.inter(fontSize: 12, color: kTextMuted, height: 1.5))),
-      ],
+  Widget _buildErrorBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _LeaveColors.roseBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _LeaveColors.roseBorder),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline_rounded, color: _LeaveColors.roseText, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _errorMessage!,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _LeaveColors.roseText,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _loadData(),
+            child: Text(
+              'Retry',
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: _LeaveColors.roseText,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  // =========================================================================
-  // WIDGET: LEAVE FORM CARD
-  // =========================================================================
-  Widget _buildFormCard() {
-    return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 20, offset: const Offset(0, 10))],
+  // ===========================================================================
+  // 2. LEAVE BALANCE CARDS
+  // ===========================================================================
+
+  Widget _buildBalancesGrid() {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: _balances.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        childAspectRatio: 1.45,
       ),
-      child: Form(
-        key: _formKey,
+      itemBuilder: (context, index) {
+        final b = _balances[index];
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: _LeaveColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      b.type,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: _LeaveColors.darkSlate,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: _LeaveColors.primaryTeal.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${b.available} Avail',
+                      style: GoogleFonts.inter(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: _LeaveColors.primaryTeal,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    '${b.available}',
+                    style: GoogleFonts.inter(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      color: _LeaveColors.darkSlate,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Days',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: _LeaveColors.mutedSlate,
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Used: ${b.used} • Pending: ${b.pending}',
+                    style: GoogleFonts.inter(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: _LeaveColors.mutedSlate,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: Stack(
+                      children: [
+                        Container(height: 7, color: const Color(0xFFF1F5F9)),
+                        FractionallySizedBox(
+                          widthFactor: b.usedPct,
+                          child: Container(
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  _LeaveColors.primaryTeal,
+                                  _LeaveColors.emerald,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ===========================================================================
+  // 3. UPCOMING TIME OFF CARD
+  // ===========================================================================
+
+  Widget _buildUpcomingTimeOffCard(List<LeaveRequestModel> approvedList) {
+    final nextApproved = approvedList.isNotEmpty ? approvedList.first : null;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _LeaveColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.flight_takeoff_rounded,
+                      size: 16, color: _LeaveColors.primaryTeal),
+                  const SizedBox(width: 6),
+                  Text(
+                    'UPCOMING TIME OFF',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: _LeaveColors.darkSlate,
+                    ),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _LeaveColors.emeraldBg,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${approvedList.length} Approved',
+                  style: GoogleFonts.inter(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: _LeaveColors.emerald,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (nextApproved != null)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _LeaveColors.emeraldBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: _LeaveColors.emeraldBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        nextApproved.leaveType,
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: _LeaveColors.emeraldText,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: _LeaveColors.emeraldBorder),
+                        ),
+                        child: Text(
+                          nextApproved.duration,
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            color: _LeaveColors.emeraldText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${nextApproved.startDate} — ${nextApproved.endDate}',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _LeaveColors.emeraldText,
+                    ),
+                  ),
+                  if (nextApproved.reason.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      nextApproved.reason,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: _LeaveColors.emeraldText,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: _LeaveColors.softBackground,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _LeaveColors.border),
+              ),
+              child: Text(
+                'No upcoming approved leaves.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _LeaveColors.mutedSlate,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // 4. DYNAMIC LEAVE CALENDAR (MONDAY-FIRST)
+  // ===========================================================================
+
+  Widget _buildLeaveCalendarCard() {
+    final firstDay = DateTime(_calendarYear, _calendarMonth, 1);
+    final daysInMonth = DateTime(_calendarYear, _calendarMonth + 1, 0).day;
+    final mondayOffset = (firstDay.weekday - 1) % 7;
+    final monthName = DateFormat('MMMM yyyy').format(firstDay);
+
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _LeaveColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _CalNavBtn(
+                icon: Icons.chevron_left_rounded,
+                onTap: () => setState(() {
+                  final prev = DateTime(_calendarYear, _calendarMonth - 1, 1);
+                  _calendarYear = prev.year;
+                  _calendarMonth = prev.month;
+                }),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _user.isCfo ? 'CFO Leave Calendar' : 'My Leave Calendar',
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: _LeaveColors.darkSlate,
+                      ),
+                    ),
+                    Text(
+                      monthName,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _LeaveColors.mutedSlate,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _CalNavBtn(
+                icon: Icons.chevron_right_rounded,
+                onTap: () => setState(() {
+                  final next = DateTime(_calendarYear, _calendarMonth + 1, 1);
+                  _calendarYear = next.year;
+                  _calendarMonth = next.month;
+                }),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: weekdays
+                .map((d) => Expanded(
+                      child: Center(
+                        child: Text(
+                          d.toUpperCase(),
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: _LeaveColors.mutedSlate,
+                          ),
+                        ),
+                      ),
+                    ))
+                .toList(),
+          ),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: mondayOffset + daysInMonth,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              crossAxisSpacing: 6,
+              mainAxisSpacing: 6,
+              childAspectRatio: 1.0,
+            ),
+            itemBuilder: (context, index) {
+              if (index < mondayOffset) return const SizedBox.shrink();
+              final day = index - mondayOffset + 1;
+              final date = DateTime(_calendarYear, _calendarMonth, day);
+              final match = _findRequestForDate(date);
+
+              Color bg = _LeaveColors.softBackground;
+              Color border = _LeaveColors.border;
+              Color fg = _LeaveColors.darkSlate;
+
+              if (match != null) {
+                switch (match.status.toLowerCase()) {
+                  case 'approved':
+                    bg = _LeaveColors.emeraldBg;
+                    border = _LeaveColors.emeraldBorder;
+                    fg = _LeaveColors.emeraldText;
+                    break;
+                  case 'pending':
+                    bg = _LeaveColors.amberBg;
+                    border = _LeaveColors.amberBorder;
+                    fg = _LeaveColors.amberText;
+                    break;
+                  case 'rejected':
+                    bg = _LeaveColors.roseBg;
+                    border = _LeaveColors.roseBorder;
+                    fg = _LeaveColors.roseText;
+                    break;
+                }
+              }
+
+              return InkWell(
+                onTap: match != null ? () => _openDetailModal(match) : null,
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: border),
+                  ),
+                  child: Center(
+                    child: Text(
+                      '$day',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: match != null ? FontWeight.w900 : FontWeight.w700,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  LeaveRequestModel? _findRequestForDate(DateTime day) {
+    final target = DateTime(day.year, day.month, day.day);
+    for (final r in _requests) {
+      if (r.startDateRaw == null) continue;
+      final start = DateTime(
+          r.startDateRaw!.year, r.startDateRaw!.month, r.startDateRaw!.day);
+      final end = r.endDateRaw != null
+          ? DateTime(r.endDateRaw!.year, r.endDateRaw!.month, r.endDateRaw!.day)
+          : start;
+      if (!target.isBefore(start) && !target.isAfter(end)) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  // ===========================================================================
+  // 5. MY LEAVE REQUESTS LOG
+  // ===========================================================================
+
+  Widget _buildRequestsLogCard(List<LeaveRequestModel> filtered) {
+    const statusOptions = ['All', 'Pending', 'Approved', 'Rejected', 'Cancelled'];
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _LeaveColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _user.isCfo ? 'My CFO Leave Requests' : 'My Leave Requests',
+            style: GoogleFonts.inter(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: _LeaveColors.darkSlate,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Track your submitted requests and approval progress',
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: _LeaveColors.mutedSlate,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _searchController,
+            onChanged: (v) => setState(() => _searchQuery = v.trim()),
+            style: GoogleFonts.inter(fontSize: 13, color: _LeaveColors.darkSlate),
+            decoration: InputDecoration(
+              hintText: 'Search request...',
+              hintStyle: GoogleFonts.inter(fontSize: 12, color: _LeaveColors.mutedSlate),
+              prefixIcon: const Icon(Icons.search_rounded,
+                  size: 18, color: _LeaveColors.mutedSlate),
+              filled: true,
+              fillColor: _LeaveColors.softBackground,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: _LeaveColors.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: _LeaveColors.border),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _LeaveDropdown<LeavePeriodFilter>(
+                  value: _datePeriod,
+                  items: LeavePeriodFilter.values
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val == null) return;
+                    if (val == LeavePeriodFilter.custom) {
+                      _pickCustomRange();
+                    } else {
+                      setState(() => _datePeriod = val);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _LeaveDropdown<String>(
+                  value: _statusFilter,
+                  items: statusOptions
+                      .map((s) => DropdownMenuItem(
+                            value: s,
+                            child: Text(s == 'All' ? 'All Statuses' : s),
+                          ))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _statusFilter = val);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: CircularProgressIndicator(color: _LeaveColors.primaryTeal),
+              ),
+            )
+          else if (filtered.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Column(
+                  children: [
+                    const Icon(Icons.event_available_rounded,
+                        size: 38, color: Color(0xFFCBD5E1)),
+                    const SizedBox(height: 8),
+                    Text(
+                      'No leave requests found',
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _LeaveColors.mutedSlate,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _searchQuery.isNotEmpty ||
+                              _statusFilter != 'All' ||
+                              _datePeriod != LeavePeriodFilter.all
+                          ? 'No requests match your selected search or filter criteria.'
+                          : "You haven't submitted any personal leave requests yet.",
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        color: _LeaveColors.mutedSlate,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: filtered.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final req = filtered[index];
+                return _LeaveRequestTile(
+                  request: req,
+                  onTap: () => _openDetailModal(req),
+                  onCancel: req.status == 'Pending'
+                      ? () => _cancelRequest(req.id)
+                      : null,
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// SUB-WIDGETS & MODALS
+// =============================================================================
+
+class _UtilizationRing extends StatelessWidget {
+  final double percent;
+
+  const _UtilizationRing({required this.percent});
+
+  @override
+  Widget build(BuildContext context) {
+    final target = (percent / 100.0).clamp(0.0, 1.0);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: target),
+      duration: const Duration(milliseconds: 900),
+      curve: Curves.easeOutCubic,
+      builder: (context, val, _) {
+        return SizedBox(
+          width: 48,
+          height: 48,
+          child: CustomPaint(
+            painter: _UtilRingPainter(progress: val),
+            child: Center(
+              child: Text(
+                '${percent.round()}%',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  color: _LeaveColors.darkSlate,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _UtilRingPainter extends CustomPainter {
+  final double progress;
+
+  const _UtilRingPainter({required this.progress});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) - 5) / 2;
+
+    final track = Paint()
+      ..color = _LeaveColors.border
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4;
+
+    final active = Paint()
+      ..color = _LeaveColors.emerald
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawCircle(center, radius, track);
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      2 * math.pi * progress,
+      false,
+      active,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _UtilRingPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
+class _CalNavBtn extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _CalNavBtn({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, size: 20, color: _LeaveColors.mutedSlate),
+      ),
+    );
+  }
+}
+
+class _LeaveDropdown<T> extends StatelessWidget {
+  final T value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?> onChanged;
+
+  const _LeaveDropdown({
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: _LeaveColors.softBackground,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _LeaveColors.border),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isExpanded: true,
+          isDense: true,
+          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 16),
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: _LeaveColors.darkSlate,
+          ),
+          items: items,
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
+
+class _LeaveRequestTile extends StatelessWidget {
+  final LeaveRequestModel request;
+  final VoidCallback onTap;
+  final VoidCallback? onCancel;
+
+  const _LeaveRequestTile({
+    required this.request,
+    required this.onTap,
+    this.onCancel,
+  });
+
+  (Color bg, Color fg) _statusStyle(String status) {
+    switch (status.toLowerCase()) {
+      case 'approved':
+        return (_LeaveColors.emeraldBg, _LeaveColors.emeraldText);
+      case 'pending':
+        return (_LeaveColors.amberBg, _LeaveColors.amberText);
+      case 'rejected':
+        return (_LeaveColors.roseBg, _LeaveColors.roseText);
+      default:
+        return (const Color(0xFFE2E8F0), _LeaveColors.darkSlate);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (bg, fg) = _statusStyle(request.status);
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _LeaveColors.softBackground,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _LeaveColors.subtleBorder),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(Icons.calendar_month_rounded, color: kPrimaryGreen, size: 22),
-                const SizedBox(width: 8),
-                Text("New Request", style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: kTextDark)),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            // Leave Type
-            _buildLabel("Leave Type"),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedLeaveType, 
-              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: kPrimaryGreen),
-              style: GoogleFonts.inter(fontSize: 14, color: kTextDark, fontWeight: FontWeight.w600),
-              decoration: _inputDecoration(hint: "Select Type"),
-              items: const [
-                DropdownMenuItem(value: "annual", child: Text("Annual Leave (PTO)")),
-                DropdownMenuItem(value: "sick", child: Text("Sick Leave")),
-                DropdownMenuItem(value: "emergency", child: Text("Emergency Leave")),
-                DropdownMenuItem(value: "wfh", child: Text("Work From Home Request")),
-              ],
-              onChanged: (val) => setState(() => _selectedLeaveType = val),
-              validator: (val) => val == null ? "Please select a leave type" : null,
-            ),
-            const SizedBox(height: 20),
-
-            // Date Range
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildLabel("Start Date"),
-                      GestureDetector(
-                        onTap: () => _selectDate(context, true),
-                        child: AbsorbPointer(
-                          child: TextFormField(
-                            key: ValueKey(_startDate),
-                            initialValue: _startDate != null ? DateFormat('MMM dd, yyyy').format(_startDate!) : "",
-                            style: GoogleFonts.inter(fontSize: 14, color: kTextDark, fontWeight: FontWeight.w600),
-                            decoration: _inputDecoration(hint: "Select Start", icon: Icons.date_range_rounded),
-                            validator: (_) => _startDate == null ? "Required" : null,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildLabel("End Date"),
-                      GestureDetector(
-                        onTap: () => _selectDate(context, false),
-                        child: AbsorbPointer(
-                          child: TextFormField(
-                            key: ValueKey(_endDate),
-                            initialValue: _endDate != null ? DateFormat('MMM dd, yyyy').format(_endDate!) : "",
-                            style: GoogleFonts.inter(fontSize: 14, color: kTextDark, fontWeight: FontWeight.w600),
-                            decoration: _inputDecoration(hint: "Select End", icon: Icons.event_rounded),
-                            validator: (_) => _endDate == null ? "Required" : null,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Calculated Duration
-            _buildLabel("Calculated Duration"),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-              decoration: BoxDecoration(
-                color: _isDateError ? Colors.redAccent.withValues(alpha: 0.1) : kPrimaryGreen.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _isDateError ? Colors.redAccent.withValues(alpha: 0.3) : Colors.transparent),
-              ),
-              child: Text(
-                _isDateError ? "Invalid Range" : "$_calculatedDays Day${_calculatedDays == 1 ? '' : 's'}",
-                style: GoogleFonts.inter(
-                  fontSize: 15, 
-                  fontWeight: FontWeight.bold, 
-                  color: _isDateError ? Colors.redAccent : kPrimaryGreen
-                ),
-              ),
-            ),
-            
-            // 👇 ENTERPRISE FIX: Show LOP (Loss of Pay) Warning if they exceed their balance 👇
-            if (!_isDateError && _calculatedDays > _remainingLeaveBalance)
-              Padding(
-                padding: const EdgeInsets.only(top: 8.0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.info_outline_rounded, color: Colors.orange, size: 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        "You only have $_remainingLeaveBalance paid day(s) left. ${ _calculatedDays - _remainingLeaveBalance } day(s) will be marked as Unpaid Leave (Loss of Pay).",
-                        style: GoogleFonts.inter(fontSize: 12, color: Colors.orange.shade800, fontWeight: FontWeight.w600, height: 1.4),
+                if (request.id.isNotEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _LeaveColors.border),
+                    ),
+                    child: Text(
+                      '#${request.id}',
+                      style: GoogleFonts.robotoMono(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: _LeaveColors.darkSlate,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            // 👆 END ENTERPRISE FIX 👆
-            
-            const SizedBox(height: 20),
-
-            // Reason
-            _buildLabel("Reason for Leave"),
-            TextFormField(
-              controller: _reasonController,
-              maxLines: 4,
-              style: GoogleFonts.inter(fontSize: 14, color: kTextDark, fontWeight: FontWeight.w500),
-              decoration: _inputDecoration(hint: "Briefly describe why you are requesting leave..."),
-              validator: (val) => val == null || val.trim().isEmpty ? "Please provide a reason" : null,
-            ),
-            const SizedBox(height: 32),
-
-            // Action Buttons
-            Row(
-              children: [
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: _isSubmitting ? null : _resetForm,
-                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), side: const BorderSide(color: Colors.redAccent), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                    child: Text("Clear Form", style: GoogleFonts.inter(color: Colors.redAccent, fontWeight: FontWeight.w600)),
+                  child: Text(
+                    request.leaveType,
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: _LeaveColors.darkSlate,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton.icon(
-                    onPressed: _isSubmitting ? null : _submitRequest,
-                    icon: _isSubmitting 
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-                        : const Icon(Icons.send_rounded, color: Colors.white, size: 18),
-                    label: Text(_isSubmitting ? "Submitting..." : "Submit Request", style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.w600)),
-                    style: ElevatedButton.styleFrom(backgroundColor: kPrimaryGreen, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    request.status,
+                    style: GoogleFonts.inter(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: fg,
+                    ),
                   ),
                 ),
               ],
-            )
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${request.startDate} — ${request.endDate} (${request.duration})',
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: _LeaveColors.mutedSlate,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Submitted: ${request.submittedDate}',
+                    style: GoogleFonts.inter(
+                      fontSize: 10,
+                      color: _LeaveColors.mutedSlate,
+                    ),
+                  ),
+                ),
+                if (onCancel != null)
+                  TextButton(
+                    onPressed: onCancel,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: _LeaveColors.roseText,
+                    ),
+                    child: Text(
+                      'Cancel',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                const Icon(Icons.chevron_right_rounded,
+                    size: 18, color: _LeaveColors.mutedSlate),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
+}
 
-  // --- FORM HELPERS ---
-  Widget _buildLabel(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0),
-      child: Text(text.toUpperCase(), style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: kTextMuted, letterSpacing: 0.5)),
-    );
+class _ApplyLeaveModalSheet extends StatefulWidget {
+  final LeaveRepository repository;
+  final String? joiningDate;
+
+  const _ApplyLeaveModalSheet({
+    required this.repository,
+    this.joiningDate,
+  });
+
+  @override
+  State<_ApplyLeaveModalSheet> createState() => _ApplyLeaveModalSheetState();
+}
+
+class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final _reasonCtrl = TextEditingController();
+
+  String _leaveType = 'Casual Leave';
+  DateTime? _startDate;
+  DateTime? _endDate;
+  bool _submitting = false;
+  String? _error;
+
+  static const _types = [
+    'Casual Leave',
+    'Sick Leave',
+    'Earned Leave',
+    'Unpaid Leave',
+  ];
+
+  int get _days {
+    if (_startDate == null || _endDate == null) return 0;
+    if (_endDate!.isBefore(_startDate!)) return 0;
+    return _endDate!.difference(_startDate!).inDays + 1;
   }
 
-  InputDecoration _inputDecoration({required String hint, IconData? icon}) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: GoogleFonts.inter(color: Colors.black.withValues(alpha: 0.2)),
-      prefixIcon: icon != null ? Icon(icon, size: 20, color: kPrimaryGreen) : null,
-      filled: true,
-      fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.05))),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.05))),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kPrimaryGreen, width: 1.5)),
-      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.redAccent.withValues(alpha: 0.5))),
-    );
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
   }
 
-  // =========================================================================
-  // WIDGET: LEAVE HISTORY SECTION
-  // =========================================================================
-  Widget _buildHistorySection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          "Your Leave History", 
-          style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: kTextDark)
-        ),
-        const SizedBox(height: 16),
-        
-        if (_isLoadingHistory)
-          const Center(child: CircularProgressIndicator(color: kPrimaryGreen))
-        else if (_leaveHistory.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(16)),
-            child: Text("No leave history found.", textAlign: TextAlign.center, style: GoogleFonts.inter(color: kTextMuted)),
-          )
-        else
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(), // Let the CustomScrollView handle scrolling
-            itemCount: _leaveHistory.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final item = _leaveHistory[index];
-              
-              // Define Status Colors
-              Color statusColor;
-              Color statusBg;
-              String status = item['status'] ?? 'Pending';
-              
-              if (status.toLowerCase() == 'approved') {
-                statusColor = Colors.green;
-                statusBg = Colors.green.withValues(alpha: 0.1);
-                
-              // 👇 Added 'not approved' so it turns Red instead of Orange!
-              } else if (status.toLowerCase() == 'rejected' || status.toLowerCase() == 'not approved') {
-                statusColor = Colors.redAccent;
-                statusBg = Colors.redAccent.withValues(alpha: 0.1);
-              } else {
-                statusColor = Colors.orange;
-                statusBg = Colors.orange.withValues(alpha: 0.1);
-              }
+  Future<void> _pickDate(bool isStart) async {
+    final now = DateTime.now();
+    final minDate = (widget.joiningDate != null
+            ? DateTime.tryParse(widget.joiningDate!)
+            : null) ??
+        now.subtract(const Duration(days: 30));
 
-              // Format Dates beautifully
-              DateTime start = DateTime.parse(item['start_date']);
-              DateTime end = DateTime.parse(item['end_date']);
-              String dateText = start == end 
-                  ? DateFormat('MMM dd, yyyy').format(start)
-                  : "${DateFormat('MMM dd').format(start)} - ${DateFormat('MMM dd, yyyy').format(end)}";
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: isStart ? (_startDate ?? now) : (_endDate ?? _startDate ?? now),
+      firstDate: minDate,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked == null) return;
+    setState(() {
+      if (isStart) {
+        _startDate = picked;
+        if (_endDate != null && _endDate!.isBefore(picked)) {
+          _endDate = picked;
+        }
+      } else {
+        _endDate = picked;
+      }
+    });
+  }
 
-              return Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, 4))],
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_startDate == null || _endDate == null || _days <= 0) {
+      setState(() => _error = 'Please select a valid start and end date.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      await widget.repository.submitLeaveRequest(
+        leaveType: _leaveType,
+        startDate: _startDate!,
+        endDate: _endDate!,
+        totalDays: _days,
+        reason: _reasonCtrl.text.trim(),
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + bottomInset),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _LeaveColors.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    // Icon Left
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: kPrimaryGreen.withValues(alpha: 0.1), shape: BoxShape.circle),
-                      child: const Icon(Icons.event_note_rounded, color: kPrimaryGreen),
-                    ),
-                    const SizedBox(width: 16),
-                    
-                    // Details Middle
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            (item['leave_type'] ?? 'Leave').toString().toUpperCase(), 
-                            style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.bold, color: kTextMuted)
-                          ),
-                          const SizedBox(height: 4),
-                          Text(dateText, style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: kTextDark)),
-                        ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Apply for Leave',
+                style: GoogleFonts.inter(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  color: _LeaveColors.darkSlate,
+                ),
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _leaveType,
+                decoration: InputDecoration(
+                  labelText: 'Leave Type',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                items: _types
+                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _leaveType = v);
+                },
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _pickDate(true),
+                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                      label: Text(
+                        _startDate != null
+                            ? DateFormat('dd MMM yyyy').format(_startDate!)
+                            : 'Start Date',
                       ),
                     ),
-
-                    // Status Right
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text("${item['total_days']} Day${item['total_days'] == '1' ? '' : 's'}", style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: kTextDark)),
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(color: statusBg, borderRadius: BorderRadius.circular(20)),
-                          child: Text(
-                            status.toUpperCase(), 
-                            style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor)
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _pickDate(false),
+                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                      label: Text(
+                        _endDate != null
+                            ? DateFormat('dd MMM yyyy').format(_endDate!)
+                            : 'End Date',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_days > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Duration: $_days ${_days == 1 ? 'Day' : 'Days'}',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: _LeaveColors.primaryTeal,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _reasonCtrl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: 'Reason',
+                  hintText: 'Briefly describe the reason for leave...',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'Please enter a reason' : null,
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _error!,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _LeaveColors.roseText,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _submitting ? null : _submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _LeaveColors.primaryTeal,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
                           ),
                         )
-                      ],
-                    )
-                  ],
+                      : Text(
+                          'Submit Leave Request',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                 ),
-              );
-            },
+              ),
+            ],
           ),
-      ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LeaveDetailModalSheet extends StatelessWidget {
+  final LeaveRequestModel request;
+  final VoidCallback? onCancel;
+
+  const _LeaveDetailModalSheet({required this.request, this.onCancel});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: _LeaveColors.border,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              request.leaveType,
+              style: GoogleFonts.inter(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: _LeaveColors.darkSlate,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Status: ${request.status}',
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _LeaveColors.primaryTeal,
+              ),
+            ),
+            const SizedBox(height: 16),
+            _DetailItem(label: 'Dates', value: '${request.startDate} — ${request.endDate}'),
+            _DetailItem(label: 'Duration', value: request.duration),
+            _DetailItem(label: 'Submitted', value: request.submittedDate),
+            _DetailItem(label: 'Approver', value: request.approver),
+            if (request.reason.isNotEmpty)
+              _DetailItem(label: 'Reason', value: request.reason),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                if (onCancel != null) ...[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: onCancel,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _LeaveColors.roseText,
+                        side: const BorderSide(color: _LeaveColors.roseBorder),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text('Cancel Request'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _LeaveColors.primaryTeal,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text('Close'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailItem extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _DetailItem({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 90,
+            child: Text(
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _LeaveColors.mutedSlate,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: _LeaveColors.darkSlate,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

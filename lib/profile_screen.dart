@@ -285,7 +285,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   try {
     final prefs = await SharedPreferences.getInstance();
-    final String? companyId = prefs.getString('company_id') ?? '0';
+    final String companyId = prefs.getString('company_id') ?? '0';
 
     final response = await http.post(
       Uri.parse('${ApiConstants.baseUrl}update_profile.php'),

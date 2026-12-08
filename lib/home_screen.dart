@@ -13,7 +13,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'constants.dart';
 import 'profile_screen.dart';
-import 'history_screen.dart';
+import 'attendance_screen.dart';
 import 'apply_leave_screen.dart';
 import 'tasks_screen.dart';
 import 'announcements_screen.dart';
@@ -40,7 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
     const AttendanceDashboard(), 
     const ApplyLeaveScreen(),    
     const TasksScreen(),         
-    const HistoryScreen(),       
+    const AttendanceScreen(),       
     const ProfileScreen(),       
   ];
 
@@ -365,19 +365,42 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             int lastSeen = prefs.getInt('seen_announcements') ?? 0;
             _unreadAnnouncements = _totalAnnouncements > lastSeen ? _totalAnnouncements - lastSeen : 0;
 
-            if (_todayData['status'] == 'Checked In') {
-              _attendanceDatabase[_todayKey]?['workState'] = WorkState.checkedIn.index;
-            } else if (_todayData['status'] == 'Checked Out') {
-              _attendanceDatabase[_todayKey]?['workState'] = WorkState.checkedOut.index;
+            _attendanceDatabase[_todayKey] ??= <String, dynamic>{};
+            final todayMap = _attendanceDatabase[_todayKey] as Map<String, dynamic>;
+            final bool isLocallyOnBreak =
+                todayMap['workState'] == WorkState.onBreak.index &&
+                todayMap['breakStartTime'] != null;
+
+            if (_todayData['status'] == 'Checked Out') {
+              todayMap['workState'] = WorkState.checkedOut.index;
+              todayMap['breakStartTime'] = null;
             } else if (_todayData['status'] == 'On Break') {
-              _attendanceDatabase[_todayKey]?['workState'] = WorkState.onBreak.index;
+              todayMap['workState'] = WorkState.onBreak.index;
+              todayMap['breakStartTime'] ??=
+                  _todayData['break_start_time']?.toString() ?? DateTime.now().toIso8601String();
+            } else if (_todayData['status'] == 'Checked In') {
+              // Preserve active local break if get_dashboard.php still reports 'Checked In'
+              if (!isLocallyOnBreak) {
+                todayMap['workState'] = WorkState.checkedIn.index;
+                todayMap['breakStartTime'] = null;
+              }
             } else {
-              _attendanceDatabase[_todayKey]?['workState'] = WorkState.initial.index;
+              if (!isLocallyOnBreak) {
+                todayMap['workState'] = WorkState.initial.index;
+              }
             }
-            
-            _attendanceDatabase[_todayKey]?['checkInTime'] = _todayData['check_in_time'];
-            _attendanceDatabase[_todayKey]?['checkOutTime'] = _todayData['check_out_time'];
-            _attendanceDatabase[_todayKey]?['durationMinutes'] = _todayData['duration_minutes'];
+
+            if (_todayData['break_minutes'] != null) {
+              final serverBreak = int.tryParse(_todayData['break_minutes'].toString()) ?? 0;
+              final localBreak = todayMap['breakMinutes'] as int? ?? 0;
+              if (serverBreak > localBreak) {
+                todayMap['breakMinutes'] = serverBreak;
+              }
+            }
+
+            todayMap['checkInTime'] = _todayData['check_in_time'];
+            todayMap['checkOutTime'] = _todayData['check_out_time'];
+            todayMap['durationMinutes'] = _todayData['duration_minutes'];
           });
           _saveState();
         }
@@ -649,24 +672,36 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         });
         
         _showInlineStatus("Started $selectedBreakType");
-        _syncAttendanceWithServer('start_break', nowIso, breakType: selectedBreakType);
+        await _syncAttendanceWithServer('start_break', nowIso, breakType: selectedBreakType);
       }
     } else if (currentState == WorkState.onBreak.index) {
       final nowIso = DateTime.now().toIso8601String();
       String breakType = data['currentBreakType'] ?? 'Break';
-      
+      int updatedBreakMins = data['breakMinutes'] as int? ?? 0;
+
+      if (data['breakStartTime'] != null) {
+        final parsedBreakStart = DateTime.tryParse(data['breakStartTime'].toString());
+        if (parsedBreakStart != null) {
+          final addedSecs = DateTime.now().difference(parsedBreakStart).inSeconds;
+          final addedMins = addedSecs > 0 ? ((addedSecs / 60).ceil()) : 0;
+          updatedBreakMins += addedMins;
+        }
+      }
+
       setState(() {
         _updateTodayData('workState', WorkState.checkedIn.index);
-        if (data['breakStartTime'] != null) {
-          int addedMins = DateTime.now().difference(DateTime.parse(data['breakStartTime'] as String)).inMinutes;
-          _updateTodayData('breakMinutes', (data['breakMinutes'] as int? ?? 0) + addedMins);
-          _updateTodayData('breakStartTime', null); 
-          _updateTodayData('currentBreakType', null); 
-        }
+        _updateTodayData('breakMinutes', updatedBreakMins);
+        _updateTodayData('breakStartTime', null);
+        _updateTodayData('currentBreakType', null);
       });
 
-      _showInlineStatus("Ended $breakType");
-      _syncAttendanceWithServer('end_break', nowIso, breakMins: _calculateTotalBreak(_getViewedData()));
+      _showInlineStatus("Ended $breakType (${updatedBreakMins}m total break)");
+      await _syncAttendanceWithServer(
+        'end_break',
+        nowIso,
+        breakMins: updatedBreakMins,
+        breakType: breakType,
+      );
     }
   }
 
@@ -706,10 +741,13 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         }
         
         final nowIso = DateTime.now().toIso8601String();
-        final totalBreak = _calculateTotalBreak(_getViewedData()); 
-        
+        final totalBreak = _calculateTotalBreak(_getViewedData());
+
         setState(() {
           _updateTodayData('workState', WorkState.checkedOut.index);
+          _updateTodayData('breakMinutes', totalBreak);
+          _updateTodayData('breakStartTime', null);
+          _updateTodayData('currentBreakType', null);
           _updateTodayData('checkOutTime', nowIso);
           _isActionLocked = false;
         });
@@ -783,7 +821,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         children: [
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: color.withOpacity(0.1), shape: BoxShape.circle),
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
             child: Icon(icon, color: color, size: 18),
           ),
           const SizedBox(width: 16),
@@ -957,7 +995,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                                 color: _getDateCardColor(date, isSelected), 
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: _isAbsent(date) ? Colors.redAccent.withOpacity(0.6) : (isSelected ? Colors.transparent : Colors.black.withValues(alpha: 0.05)),
+                                  color: _isAbsent(date) ? Colors.redAccent.withValues(alpha: 0.6) : (isSelected ? Colors.transparent : Colors.black.withValues(alpha: 0.05)),
                                   width: _isAbsent(date) ? 1.5 : 1.0,
                                 ), 
                                 boxShadow: isSelected ? [BoxShadow(color: kPrimaryGreen.withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 4))] : [], 
@@ -972,7 +1010,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                                   const SizedBox(height: 4),
                                   Text(
                                     days[date.weekday - 1], 
-                                    style: GoogleFonts.inter(fontSize: 12, color: isSelected ? Colors.white70 : (date.weekday == DateTime.sunday ? Colors.redAccent.withOpacity(0.6) : kTextMuted))
+                                    style: GoogleFonts.inter(fontSize: 12, color: isSelected ? Colors.white70 : (date.weekday == DateTime.sunday ? Colors.redAccent.withValues(alpha: 0.6) : kTextMuted))
                                   ),
                                 ],
                               ),
@@ -1002,7 +1040,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                     const SizedBox(height: 16),
                     Container(
                       padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.black.withOpacity(0.03))),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.black.withValues(alpha: 0.03))),
                       child: Column(
                         children: _buildActivityLog(currentData),
                       ),
@@ -1023,9 +1061,9 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                   child: Container(
                     padding: const EdgeInsets.all(12), 
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.85),
-                      border: Border.all(color: Colors.white.withOpacity(0.5)),
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 20, offset: const Offset(0, 10))]
+                      color: Colors.white.withValues(alpha: 0.85),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 20, offset: const Offset(0, 10))]
                     ),
                     child: _buildActionPanel(displayedState),
                   ),
@@ -1112,7 +1150,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
               label: Text(isOnBreak ? "End Break" : "Take Break", style: const TextStyle(color: kTextDark)),
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                side: BorderSide(color: Colors.black.withOpacity(0.1)), 
+                side: BorderSide(color: Colors.black.withValues(alpha: 0.1)), 
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 backgroundColor: Colors.white,
               ),
@@ -1143,7 +1181,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       decoration: BoxDecoration(
         color: Colors.white, 
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.black.withOpacity(0.03)), 
+        border: Border.all(color: Colors.black.withValues(alpha: 0.03)), 
         boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 2), spreadRadius: -5)],
       ),
       child: Column(
@@ -1154,14 +1192,14 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             children: [
               Container(
                 padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(color: kPrimaryGreen.withOpacity(0.1), shape: BoxShape.circle), 
+                decoration: BoxDecoration(color: kPrimaryGreen.withValues(alpha: 0.1), shape: BoxShape.circle), 
                 child: Icon(icon, color: kPrimaryGreen, size: 16),
               ),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
                   title, 
-                  style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: kTextDark.withOpacity(0.8)), 
+                  style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: kTextDark.withValues(alpha: 0.8)), 
                   maxLines: 1, overflow: TextOverflow.ellipsis
                 )
               ), 
@@ -1459,7 +1497,7 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
-                      color: _scanStatus == 0 ? kPrimaryGreen.withOpacity(0.2) : _scanStatus == 1 ? kPrimaryGreen.withOpacity(0.15) : Colors.redAccent.withOpacity(0.1),
+                      color: _scanStatus == 0 ? kPrimaryGreen.withValues(alpha: 0.2) : _scanStatus == 1 ? kPrimaryGreen.withValues(alpha: 0.15) : Colors.redAccent.withValues(alpha: 0.1),
                       blurRadius: 30, spreadRadius: 8,
                     ),
                   ],
@@ -1467,8 +1505,8 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                 child: Container(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: _scanStatus == 0 ? kPrimaryGreen.withOpacity(0.4) : _scanStatus == 1 ? kPrimaryGreen : Colors.redAccent, width: 3),
-                    color: Colors.black.withOpacity(0.02),
+                    border: Border.all(color: _scanStatus == 0 ? kPrimaryGreen.withValues(alpha: 0.4) : _scanStatus == 1 ? kPrimaryGreen : Colors.redAccent, width: 3),
+                    color: Colors.black.withValues(alpha: 0.02),
                   ),
                   child: _scanStatus == 0
                     ? (isDevMode 
@@ -1491,13 +1529,13 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                               scale: _checkScaleAnimation,
                               child: Container(
                                 width: 120, height: 120,
-                                decoration: BoxDecoration(shape: BoxShape.circle, color: kPrimaryGreen.withOpacity(0.1)),
+                                decoration: BoxDecoration(shape: BoxShape.circle, color: kPrimaryGreen.withValues(alpha: 0.1)),
                                 child: const Icon(Icons.check_circle_rounded, color: kPrimaryGreen, size: 100),
                               ),
                             )
                           : Container(
                               width: 120, height: 120,
-                              decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.redAccent.withOpacity(0.1)),
+                              decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.redAccent.withValues(alpha: 0.1)),
                               child: const Icon(Icons.cancel_rounded, color: Colors.redAccent, size: 100),
                             ),
                       ),
@@ -1515,7 +1553,7 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                         value: isDevMode ? null : (_detectionAttempts % 100) / 100,
                         minHeight: 4,
                         backgroundColor: Colors.black.withValues(alpha: 0.05),
-                        valueColor: AlwaysStoppedAnimation<Color>(kPrimaryGreen.withOpacity(0.6)),
+                        valueColor: AlwaysStoppedAnimation<Color>(kPrimaryGreen.withValues(alpha: 0.6)),
                       ),
                     ),
                   ],

@@ -177,7 +177,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: kPrimaryGreen.withOpacity(0.1),
+                  color: kPrimaryGreen.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: const Icon(Icons.security_rounded, color: kPrimaryGreen, size: 40),
@@ -235,7 +235,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
                     backgroundColor: kPrimaryGreen,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     elevation: 4,
-                    shadowColor: kPrimaryGreen.withOpacity(0.3),
+                    shadowColor: kPrimaryGreen.withValues(alpha: 0.3),
                   ),
                   child: Text(
                     "Grant Necessary Access",
@@ -264,7 +264,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAFC),
             shape: BoxShape.circle,
-            border: Border.all(color: Colors.black.withOpacity(0.02)),
+            border: Border.all(color: Colors.black.withValues(alpha: 0.02)),
           ),
           child: Icon(icon, color: isGranted ? kPrimaryGreen : kTextMuted, size: 24),
         ),
@@ -290,7 +290,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: isGranted ? kPrimaryGreen.withOpacity(0.1) : const Color(0xFFF1F5F9),
+            color: isGranted ? kPrimaryGreen.withValues(alpha: 0.1) : const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
