@@ -479,23 +479,35 @@ class AttendanceResponse {
     }
 
     if (decoded is Map<String, dynamic>) {
-      final rawRecords = decoded['records'] ?? decoded['data'] ?? const [];
+      final root = decoded['data'] is Map<String, dynamic>
+          ? decoded['data'] as Map<String, dynamic>
+          : decoded;
+
+      final rawRecords = root['records'] ??
+          root['attendance'] ??
+          root['logs'] ??
+          decoded['data'] ??
+          const [];
       final records = (rawRecords is List)
-          ? rawRecords.whereType<Map<String, dynamic>>().map(AttendanceRecord.fromJson).toList()
+          ? rawRecords
+              .whereType<Map<String, dynamic>>()
+              .map(AttendanceRecord.fromJson)
+              .toList()
           : <AttendanceRecord>[];
 
       return AttendanceResponse(
         records: records,
-        summary: decoded['summary'] is Map<String, dynamic>
-            ? AttendanceSummary.fromJson(decoded['summary'] as Map<String, dynamic>)
+        summary: root['summary'] is Map<String, dynamic>
+            ? AttendanceSummary.fromJson(root['summary'] as Map<String, dynamic>)
             : null,
-        employee: decoded['employee'] is Map<String, dynamic>
-            ? AttendanceEmployee.fromJson(decoded['employee'] as Map<String, dynamic>)
+        employee: root['employee'] is Map<String, dynamic>
+            ? AttendanceEmployee.fromJson(root['employee'] as Map<String, dynamic>)
             : null,
-        todaySession: decoded['todaySession'] is Map<String, dynamic>
-            ? WorkSession.fromJson(decoded['todaySession'] as Map<String, dynamic>)
+        todaySession: root['todaySession'] is Map<String, dynamic>
+            ? WorkSession.fromJson(root['todaySession'] as Map<String, dynamic>)
             : null,
-        joiningDate: decoded['joiningDate']?.toString(),
+        joiningDate: root['joiningDate']?.toString() ??
+            root['date_of_joining']?.toString(),
       );
     }
 
@@ -657,13 +669,16 @@ class HttpAttendanceRepository implements AttendanceRepository {
     final cleanBody = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
     final decoded = jsonDecode(cleanBody);
     if (decoded is Map<String, dynamic>) {
-      final sessionMap = decoded['session'] is Map<String, dynamic>
-          ? decoded['session'] as Map<String, dynamic>
-          : (decoded['today'] is Map<String, dynamic>
-              ? decoded['today'] as Map<String, dynamic>
-              : (decoded['data'] is Map<String, dynamic>
-                  ? decoded['data'] as Map<String, dynamic>
-                  : decoded));
+      final root = decoded['data'] is Map<String, dynamic>
+          ? decoded['data'] as Map<String, dynamic>
+          : decoded;
+      final sessionMap = root['session'] is Map<String, dynamic>
+          ? root['session'] as Map<String, dynamic>
+          : (root['todaySession'] is Map<String, dynamic>
+              ? root['todaySession'] as Map<String, dynamic>
+              : (root['today'] is Map<String, dynamic>
+                  ? root['today'] as Map<String, dynamic>
+                  : root));
       return WorkSession.fromJson(sessionMap);
     }
     return const WorkSession();
@@ -681,6 +696,7 @@ class AttendanceScreen extends StatefulWidget {
   final String apiBaseUrl;
   final VoidCallback? onUnauthorized;
   final Widget? workSessionCard;
+  final bool isActiveTab;
 
   const AttendanceScreen({
     super.key,
@@ -690,6 +706,7 @@ class AttendanceScreen extends StatefulWidget {
     this.apiBaseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
     this.onUnauthorized,
     this.workSessionCard,
+    this.isActiveTab = true,
   });
 
   @override
@@ -726,6 +743,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   // Live Session & 1-second timer
   WorkSession _session = const WorkSession();
   Timer? _ticker;
+  Timer? _autoSyncTimer;
 
   @override
   void initState() {
@@ -741,26 +759,33 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         : (widget.currentUser ?? const AttendanceEmployee(name: 'Staff Member', role: 'Employee'));
 
     _loadInitial();
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted && widget.isActiveTab) {
+        _loadInitial(silent: true);
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant AttendanceScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.employeeId != widget.employeeId) {
-      _loadInitial();
+    if (oldWidget.employeeId != widget.employeeId ||
+        (!oldWidget.isActiveTab && widget.isActiveTab)) {
+      _loadInitial(silent: oldWidget.employeeId == widget.employeeId);
     }
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _autoSyncTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadInitial() async {
+  Future<void> _loadInitial({bool silent = false}) async {
     await Future.wait([
-      _fetchAttendance(),
+      _fetchAttendance(silent: silent),
       if (!_isAdminView) _fetchSessionStatus(),
     ]);
   }
@@ -776,29 +801,31 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
-  Future<void> _fetchAttendance() async {
-    setState(() {
-      _loading = true;
-      _errorMessage = null;
-      _errorStatusCode = null;
-      _selectedDateStr = null;
-      if (_isAdminView) {
-        _targetEmployee = const AttendanceEmployee();
-        _history = const [];
-        _summary = null;
-        _joiningDate = null;
-        _session = const WorkSession();
-      } else {
-        _targetEmployee = widget.currentUser ??
-            const AttendanceEmployee(name: 'Staff Member', role: 'Employee');
-      }
-    });
+  Future<void> _fetchAttendance({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _errorMessage = null;
+        _errorStatusCode = null;
+        _selectedDateStr = null;
+        if (_isAdminView) {
+          _targetEmployee = const AttendanceEmployee();
+          _history = const [];
+          _summary = null;
+          _joiningDate = null;
+          _session = const WorkSession();
+        } else {
+          _targetEmployee = widget.currentUser ??
+              const AttendanceEmployee(name: 'Staff Member', role: 'Employee');
+        }
+      });
+    }
 
     try {
       final data = await _repo.getMyAttendance(
         employeeId: widget.employeeId,
-        month: _isAdminView ? _calendarMonth : null,
-        year: _isAdminView ? _calendarYear : null,
+        month: _calendarMonth,
+        year: _calendarYear,
       );
 
       if (!mounted) return;
@@ -1093,9 +1120,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       _calendarYear = next.year;
       _calendarMonth = next.month;
     });
-    if (_isAdminView) {
-      _fetchAttendance();
-    }
+    _fetchAttendance();
   }
 
   Future<void> _pickCustomRange() async {

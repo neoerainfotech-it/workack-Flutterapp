@@ -133,9 +133,9 @@ class _SplashScreenState extends State<SplashScreen>
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                kPrimaryGreen,
+                Color(0xFF0A3D38),
                 Color(0xFF135D58),
-                Color(0xFF0B3B37),
+                Color(0xFF006B3C),
               ],
             ),
           ),
@@ -148,49 +148,55 @@ class _SplashScreenState extends State<SplashScreen>
                   child: ScaleTransition(
                     scale: _logoScale,
                     child: Container(
-                      width: 116,
-                      height: 116,
+                      width: 138,
+                      height: 138,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.14),
+                        color: Colors.white.withValues(alpha: 0.10),
                         shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          width: 1.5,
+                        ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.white.withValues(alpha: 0.12),
-                            blurRadius: 38,
-                            spreadRadius: 6,
+                            color: Colors.black.withValues(alpha: 0.22),
+                            blurRadius: 36,
+                            spreadRadius: 4,
+                            offset: const Offset(0, 12),
+                          ),
+                          BoxShadow(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.24),
+                            blurRadius: 44,
+                            spreadRadius: 2,
                           ),
                         ],
                       ),
                       child: Center(
                         child: Container(
+                          width: 108,
+                          height: 108,
+                          padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(24),
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(28),
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.22),
+                                color: Colors.black.withValues(alpha: 0.18),
                                 blurRadius: 20,
                                 offset: const Offset(0, 8),
                               ),
                             ],
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(24),
-                            child: Image.asset(
-                              'assets/images/logo.png',
-                              width: 84,
-                              height: 84,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(
-                                width: 84,
-                                height: 84,
-                                color: Colors.white.withValues(alpha: 0.18),
-                                child: const Icon(
-                                  Icons.apartment_rounded,
-                                  color: Colors.white,
-                                  size: 46,
-                                ),
-                              ),
+                          child: Image.asset(
+                            'assets/images/logo.png',
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.high,
+                            isAntiAlias: true,
+                            errorBuilder: (context, error, stackTrace) =>
+                                const Icon(
+                              Icons.apartment_rounded,
+                              color: kPrimaryGreen,
+                              size: 52,
                             ),
                           ),
                         ),

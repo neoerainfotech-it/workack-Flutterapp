@@ -37,19 +37,19 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _bottomNavIndex = 0;
 
-  final List<Widget> _screens = [
-    const AttendanceDashboard(), 
-    const ApplyLeaveScreen(),    
-    const TasksScreen(),         
-    const AttendanceScreen(),       
-    const ProfileScreen(),       
-  ];
-
   @override
   Widget build(BuildContext context) {
+    final screens = [
+      const AttendanceDashboard(),
+      const ApplyLeaveScreen(),
+      const TasksScreen(),
+      AttendanceScreen(isActiveTab: _bottomNavIndex == 3),
+      const ProfileScreen(),
+    ];
+
     return Scaffold(
       backgroundColor: kMilkWhite,
-      body: IndexedStack(index: _bottomNavIndex, children: _screens),
+      body: IndexedStack(index: _bottomNavIndex, children: screens),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: Padding(
         padding: EdgeInsets.only(bottom: _bottomNavIndex == 0 ? 104 : 8),
