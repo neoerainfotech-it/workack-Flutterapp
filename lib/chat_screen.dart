@@ -12,6 +12,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
+import 'skeleton_loader.dart';
 import 'auth_session.dart';
 
 // =============================================================================
@@ -898,9 +899,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           Expanded(
             child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: _ChatColors.primaryTeal),
-                  )
+                ? const ListCardsSkeleton(count: 5, cardHeight: 74)
                 : _errorMessage != null
                     ? Center(
                         child: Padding(
@@ -1459,9 +1458,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
         children: [
           Expanded(
             child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: _ChatColors.primaryTeal),
-                  )
+                ? const ListCardsSkeleton(count: 5, cardHeight: 68)
                 : _messages.isEmpty
                     ? Center(
                         child: Column(
@@ -1687,13 +1684,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
                     radius: 21,
                     backgroundColor: _ChatColors.primaryTeal,
                     child: _sending
-                        ? const SizedBox(
+                        ? const SkeletonBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
+                            borderRadius: 99,
+                            color: Color(0x66FFFFFF),
                           )
                         : IconButton(
                             onPressed: _sendMessage,
@@ -2306,12 +2301,7 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
               child: _creating
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
+                  ? const SkeletonButtonContent(label: 'Creating...')
                   : const Text('Create Group'),
             ),
           ),

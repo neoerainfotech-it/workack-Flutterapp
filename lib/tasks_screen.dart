@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import 'auth_session.dart';
 import 'constants.dart';
+import 'skeleton_loader.dart';
 import 'task_api_service.dart';
 import 'task_model.dart';
 
@@ -155,10 +156,11 @@ class _TasksScreenState extends State<TasksScreen> {
               SliverToBoxAdapter(child: _buildSearchBar()),
               SliverToBoxAdapter(child: _buildFilterChips()),
               if (_isLoading)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: CircularProgressIndicator(color: kPrimaryGreen),
+                const SliverToBoxAdapter(
+                  child: ListCardsSkeleton(
+                    count: 4,
+                    cardHeight: 112,
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
                   ),
                 )
               else if (_errorMessage != null)
@@ -713,21 +715,6 @@ class _TaskCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 14,
-                      color: kTextMuted,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${task.comments.length}',
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: kTextMuted,
-                      ),
-                    ),
                   ],
                 ),
               ],
@@ -764,11 +751,9 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
   late String _selectedStatus;
   late double _progress;
   late TextEditingController _blockedReasonController;
-  final TextEditingController _commentController = TextEditingController();
 
   bool _isSaving = false;
   bool _isVerifying = false;
-  bool _isPostingComment = false;
 
   @override
   void initState() {
@@ -783,7 +768,6 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
   @override
   void dispose() {
     _blockedReasonController.dispose();
-    _commentController.dispose();
     super.dispose();
   }
 
@@ -877,43 +861,6 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isVerifying = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: const Color(0xFFBE123C),
-        ),
-      );
-    }
-  }
-
-  Future<void> _submitComment() async {
-    final text = _commentController.text.trim();
-    if (text.isEmpty) return;
-
-    setState(() => _isPostingComment = true);
-    try {
-      final comment = await TaskApiService.addComment(
-        taskId: _task.id,
-        message: text,
-      );
-      if (!mounted) return;
-      final updated = _task.copyWith(
-        comments: [..._task.comments, comment],
-      );
-      _commentController.clear();
-      setState(() {
-        _task = updated;
-        _isPostingComment = false;
-      });
-      widget.onTaskUpdated(updated);
-    } on UnauthorizedException catch (e) {
-      if (!mounted) return;
-      setState(() => _isPostingComment = false);
-      Navigator.of(context).pop();
-      await AuthSession.handleUnauthorized(context, message: e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isPostingComment = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
@@ -1056,14 +1003,7 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                 child: OutlinedButton.icon(
                   onPressed: _isVerifying ? null : _verifyTask,
                   icon: _isVerifying
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: kPrimaryGreen,
-                          ),
-                        )
+                      ? const SkeletonBox(width: 22, height: 10, borderRadius: 99)
                       : const Icon(Icons.verified_outlined, size: 18),
                   label: Text(
                     _isVerifying ? 'Verifying...' : 'Verify Completed Task',
@@ -1174,128 +1114,12 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                   ),
                 ),
                 child: _isSaving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
+                    ? const SkeletonButtonContent(label: 'Saving...')
                     : Text(
                         'Save Progress',
                         style: GoogleFonts.inter(fontWeight: FontWeight.w700),
                       ),
               ),
-            ),
-            const SizedBox(height: 20),
-            const Divider(),
-            const SizedBox(height: 12),
-            Text(
-              'Comments (${_task.comments.length})',
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: kTextDark,
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (_task.comments.isEmpty)
-              Text(
-                'No comments yet.',
-                style: GoogleFonts.inter(fontSize: 13, color: kTextMuted),
-              )
-            else
-              ..._task.comments.map(
-                (c) => Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            c.author,
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: kTextDark,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '• ${c.role}',
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              color: kTextMuted,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            c.timestamp,
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              color: kTextMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        c.message,
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          color: kTextDark,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _commentController,
-                    decoration: InputDecoration(
-                      hintText: 'Add a status update or comment...',
-                      hintStyle: GoogleFonts.inter(
-                        fontSize: 13,
-                        color: kTextMuted,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  onPressed: _isPostingComment ? null : _submitComment,
-                  style: IconButton.styleFrom(backgroundColor: kPrimaryGreen),
-                  icon: _isPostingComment
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.send_rounded, color: Colors.white),
-                ),
-              ],
             ),
           ],
         ),
@@ -1518,14 +1342,7 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
                     ),
                   ),
                   child: _isSubmitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
+                      ? const SkeletonButtonContent(label: 'Creating...')
                       : Text(
                           'Create Task',
                           style: GoogleFonts.inter(fontWeight: FontWeight.w700),

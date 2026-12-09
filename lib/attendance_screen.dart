@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import 'api_constants.dart';
+import 'skeleton_loader.dart';
 import 'auth_session.dart';
 
 // =============================================================================
@@ -1501,39 +1502,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   // ===========================================================================
 
   Widget _buildLoadingBanner() {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _WorkackColors.border),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: _WorkackColors.primaryTeal,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              _isAdminView
-                  ? 'Loading employee attendance records from database...'
-                  : 'Loading your attendance records from database...',
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: _WorkackColors.mutedSlate,
-              ),
-            ),
-          ),
-        ],
+    return const Padding(
+      padding: EdgeInsets.only(bottom: 14),
+      child: ListCardsSkeleton(
+        count: 3,
+        cardHeight: 86,
+        padding: EdgeInsets.zero,
       ),
     );
   }

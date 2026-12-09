@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import 'auth_session.dart';
 import 'constants.dart';
+import 'skeleton_loader.dart';
 import 'wfh_api_service.dart';
 import 'wfh_model.dart';
 
@@ -263,10 +264,11 @@ class _WfhScreenState extends State<WfhScreen> {
             SliverToBoxAdapter(child: _buildSearchBar()),
             SliverToBoxAdapter(child: _buildFilterChips()),
             if (_isLoading)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: CircularProgressIndicator(color: kPrimaryGreen),
+              const SliverToBoxAdapter(
+                child: ListCardsSkeleton(
+                  count: 4,
+                  cardHeight: 98,
+                  padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
                 ),
               )
             else if (_errorMessage != null)
@@ -366,12 +368,16 @@ class _WfhScreenState extends State<WfhScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Text(
-                      cards[i].value,
-                      style: GoogleFonts.inter(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: kTextDark,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        cards[i].value,
+                        style: GoogleFonts.inter(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: kTextDark,
+                        ),
                       ),
                     ),
                   ],
@@ -789,11 +795,7 @@ class _WfhRequestCard extends StatelessWidget {
               child: OutlinedButton.icon(
                 onPressed: isCancelling ? null : onCancel,
                 icon: isCancelling
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                    ? const SkeletonBox(width: 24, height: 10, borderRadius: 99)
                     : const Icon(Icons.close_rounded, size: 16),
                 label: Text(
                   isCancelling ? 'Cancelling...' : 'Cancel Request',
@@ -1148,14 +1150,7 @@ class _ApplyWfhModalSheetState extends State<_ApplyWfhModalSheet> {
                     ),
                   ),
                   child: _isSubmitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
+                      ? const SkeletonButtonContent(label: 'Submitting...')
                       : Text(
                           'Submit WFH Request',
                           style: GoogleFonts.inter(fontWeight: FontWeight.w700),

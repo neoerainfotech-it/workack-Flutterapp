@@ -19,6 +19,7 @@ import 'tasks_screen.dart';
 import 'wfh_screen.dart';
 import 'announcements_screen.dart';
 import 'chat_screen.dart';
+import 'skeleton_loader.dart';
 import 'package:logger/logger.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
@@ -37,6 +38,50 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _bottomNavIndex = 0;
+  bool _isTransitioningTab = false;
+  Timer? _tabTransitionTimer;
+
+  @override
+  void dispose() {
+    _tabTransitionTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onTabSelected(int index) {
+    if (index == _bottomNavIndex && !_isTransitioningTab) return;
+    _tabTransitionTimer?.cancel();
+    setState(() {
+      _bottomNavIndex = index;
+      _isTransitioningTab = true;
+    });
+    _tabTransitionTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted) return;
+      setState(() => _isTransitioningTab = false);
+    });
+  }
+
+  Widget _buildTabSkeleton(int index) {
+    switch (index) {
+      case 0:
+        return const DashboardSkeleton(key: ValueKey('skel_0'));
+      case 4:
+        return const SafeArea(
+          key: ValueKey('skel_4'),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 64),
+            child: ProfileSkeleton(),
+          ),
+        );
+      default:
+        return SafeArea(
+          key: ValueKey('skel_$index'),
+          child: const SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 64),
+            child: ListCardsSkeleton(count: 5, cardHeight: 102, padding: EdgeInsets.zero),
+          ),
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +98,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       backgroundColor: kMilkWhite,
-      body: IndexedStack(index: _bottomNavIndex, children: screens),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 350),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: _isTransitioningTab
+            ? _buildTabSkeleton(_bottomNavIndex)
+            : IndexedStack(
+                key: const ValueKey('tab_content'),
+                index: _bottomNavIndex,
+                children: screens,
+              ),
+      ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       floatingActionButton: Padding(
         padding: EdgeInsets.only(bottom: _bottomNavIndex == 0 ? 104 : 8),
@@ -106,7 +162,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _bottomNavIndex = index),
+        onTap: () => _onTabSelected(index),
         child: TweenAnimationBuilder<double>(
           tween: Tween<double>(begin: isActive ? 1.0 : 0.0, end: isActive ? 1.0 : 0.0),
           duration: const Duration(milliseconds: 280),
@@ -1598,7 +1654,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: kPrimaryGreen));
+      return const DashboardSkeleton();
     }
 
     bool isViewingToday = _viewingKey == _todayKey;
@@ -1649,40 +1705,54 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (context) => const ProfileScreen()),
-                            );
-                          },
-                          behavior: HitTestBehavior.opaque,
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 48, height: 48,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle, 
-                                  border: Border.all(color: kPrimaryGreen, width: 2), 
-                                  color: kMilkWhite
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                              );
+                            },
+                            behavior: HitTestBehavior.opaque,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 48, height: 48,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle, 
+                                    border: Border.all(color: kPrimaryGreen, width: 2), 
+                                    color: kMilkWhite
+                                  ),
+                                  child: ClipOval(
+                                    child: (kIsWeb && _customAvatarBytes != null)
+                                        ? Image.memory(_customAvatarBytes!, fit: BoxFit.cover, width: 48, height: 48)
+                                        : (!kIsWeb && _customAvatarPath != null)
+                                            ? Image.file(io.File(_customAvatarPath!), fit: BoxFit.cover, width: 48, height: 48, errorBuilder: (c, e, s) => Image.network('https://ui-avatars.com/api/?name=${Uri.encodeComponent(_employeeName)}&background=006B3C&color=fff&size=128&bold=true'))
+                                            : Image.network('https://ui-avatars.com/api/?name=${Uri.encodeComponent(_employeeName)}&background=006B3C&color=fff&size=128&bold=true', fit: BoxFit.cover, width: 48, height: 48),
+                                  ),
                                 ),
-                                child: ClipOval(
-                                  child: (kIsWeb && _customAvatarBytes != null)
-                                      ? Image.memory(_customAvatarBytes!, fit: BoxFit.cover, width: 48, height: 48)
-                                      : (!kIsWeb && _customAvatarPath != null)
-                                          ? Image.file(io.File(_customAvatarPath!), fit: BoxFit.cover, width: 48, height: 48, errorBuilder: (c, e, s) => Image.network('https://ui-avatars.com/api/?name=${Uri.encodeComponent(_employeeName)}&background=006B3C&color=fff&size=128&bold=true'))
-                                          : Image.network('https://ui-avatars.com/api/?name=${Uri.encodeComponent(_employeeName)}&background=006B3C&color=fff&size=128&bold=true', fit: BoxFit.cover, width: 48, height: 48),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _employeeName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w800, color: kTextDark),
+                                      ),
+                                      Text(
+                                        _jobTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.inter(fontSize: 13, color: kTextMuted, fontWeight: FontWeight.w500),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 12),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(_employeeName, style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w800, color: kTextDark)),
-                                  Text(_jobTitle, style: GoogleFonts.inter(fontSize: 13, color: kTextMuted, fontWeight: FontWeight.w500)),
-                                ],
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                         Row(
@@ -1798,13 +1868,16 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                     const SizedBox(height: 32),
                     Text("Dashboard", style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700, color: kTextDark)),
                     const SizedBox(height: 16),
-                    GridView(
-                      shrinkWrap: true, 
-                      physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 140, 
-                      ),
-                      children: [
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cols = constraints.maxWidth >= 900 ? 4 : 2;
+                        return GridView(
+                          shrinkWrap: true, 
+                          physics: const NeverScrollableScrollPhysics(),
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: cols, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 140, 
+                          ),
+                          children: [
                         _buildGridCard(
                           "Check In",
                           _formatTime(currentData['checkInTime']?.toString()),
@@ -1841,6 +1914,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                           Icons.access_time_rounded,
                         ),
                       ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 32),
                     Text("Your Activity", style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700, color: kTextDark)),
@@ -2641,7 +2716,7 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  const CircularProgressIndicator(color: kPrimaryGreen, strokeWidth: 3),
+                                  const SkeletonCircle(size: 56),
                                   const SizedBox(height: 16),
                                   Text("Initializing...", style: GoogleFonts.inter(fontSize: 12, color: kTextMuted, fontWeight: FontWeight.w500)),
                                 ],
@@ -2671,15 +2746,7 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                   children: [
                     Text(isDevMode ? "Dev Mode Active..." : "Scanning...", style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: kPrimaryGreen, letterSpacing: 0.5)),
                     const SizedBox(height: 16),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: LinearProgressIndicator(
-                        value: isDevMode ? null : (_detectionAttempts % 100) / 100,
-                        minHeight: 4,
-                        backgroundColor: Colors.black.withValues(alpha: 0.05),
-                        valueColor: AlwaysStoppedAnimation<Color>(kPrimaryGreen.withValues(alpha: 0.6)),
-                      ),
-                    ),
+                    const SkeletonBox(height: 6, borderRadius: 99),
                   ],
                 ),
               const SizedBox(height: 32),

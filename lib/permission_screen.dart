@@ -4,6 +4,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/foundation.dart';
 import 'constants.dart';
 import 'home_screen.dart';
+import 'skeleton_loader.dart';
 
 class PermissionScreen extends StatefulWidget {
   const PermissionScreen({super.key});
@@ -160,7 +161,12 @@ class _PermissionScreenState extends State<PermissionScreen> {
     if (_checkingPermissions) {
       return const Scaffold(
         backgroundColor: Colors.white,
-        body: Center(child: CircularProgressIndicator(color: kPrimaryGreen)),
+        body: SafeArea(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: ListCardsSkeleton(count: 3, cardHeight: 88, padding: EdgeInsets.zero),
+          ),
+        ),
       );
     }
 

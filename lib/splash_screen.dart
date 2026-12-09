@@ -8,6 +8,7 @@ import 'constants.dart';
 import 'login_screen.dart';
 import 'onboarding_screen.dart';
 import 'permission_screen.dart';
+import 'skeleton_loader.dart';
 
 class SplashScreen extends StatefulWidget {
   final bool onboardingCompleted;
@@ -231,20 +232,13 @@ class _SplashScreenState extends State<SplashScreen>
                 const Spacer(),
                 FadeTransition(
                   opacity: _textFade,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 36),
-                    child: SizedBox(
+                  child: const Padding(
+                    padding: EdgeInsets.only(bottom: 36),
+                    child: SkeletonBox(
                       width: 120,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: LinearProgressIndicator(
-                          minHeight: 3.5,
-                          backgroundColor: Colors.white.withValues(alpha: 0.2),
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                            Colors.white,
-                          ),
-                        ),
-                      ),
+                      height: 5,
+                      borderRadius: 99,
+                      color: Color(0x4DFFFFFF),
                     ),
                   ),
                 ),

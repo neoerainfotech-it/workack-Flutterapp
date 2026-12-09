@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'constants.dart';
 import 'api_constants.dart';
+import 'skeleton_loader.dart';
 import 'auth_session.dart';
 
 // --- DATA MODEL ---
@@ -303,10 +304,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget _buildListContent() {
     if (_isLoading) {
       return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.only(top: 40.0),
-          child: Center(child: CircularProgressIndicator(color: kPrimaryGreen)),
-        ),
+        child: ListCardsSkeleton(count: 4, cardHeight: 92),
       );
     }
 

@@ -11,7 +11,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:ui'; 
 import 'constants.dart';
-import 'permission_screen.dart'; // 🟢 ADD THIS IMPORT
+import 'permission_screen.dart';
+import 'skeleton_loader.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -480,7 +481,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                                       child: Container(
                                                         alignment: Alignment.center,
                                                         child: _isLoading 
-                                                          ? const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                                                          ? const SkeletonButtonContent(label: "Signing In...")
                                                           : Text("Sign In", style: GoogleFonts.inter(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
                                                       ),
                                                     ),

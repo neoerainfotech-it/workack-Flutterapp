@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
 import 'auth_session.dart';
+import 'skeleton_loader.dart';
 
 // =============================================================================
 // WORKACK DESIGN TOKENS
@@ -1591,7 +1592,7 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
               crossAxisCount: 7,
               crossAxisSpacing: 6,
               mainAxisSpacing: 6,
-              childAspectRatio: 1.0,
+              mainAxisExtent: 44,
             ),
             itemBuilder: (context, index) {
               if (index < mondayOffset) return const SizedBox.shrink();
@@ -1763,11 +1764,10 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
           ),
           const SizedBox(height: 14),
           if (_isLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(
-                child: CircularProgressIndicator(color: _LeaveColors.primaryTeal),
-              ),
+            const ListCardsSkeleton(
+              count: 3,
+              cardHeight: 92,
+              padding: EdgeInsets.symmetric(vertical: 8),
             )
           else if (filtered.isEmpty)
             Padding(
@@ -2280,12 +2280,8 @@ class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
                   labelText: 'Leave Type',
                   suffixIcon: _loadingTypes
                       ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
+                          padding: EdgeInsets.all(14),
+                          child: SkeletonBox(width: 24, height: 10, borderRadius: 99),
                         )
                       : null,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -2395,14 +2391,7 @@ class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
                     ),
                   ),
                   child: _submitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
+                      ? const SkeletonButtonContent(label: 'Submitting...')
                       : Text(
                           'Submit Leave Request',
                           style: GoogleFonts.inter(

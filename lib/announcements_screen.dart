@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'constants.dart';
 import 'api_constants.dart';
+import 'skeleton_loader.dart';
 import 'auth_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -249,8 +250,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
             // 👇 ADDED: Dynamic Loading, Error, and Empty States
             if (_isLoading)
-              const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator(color: kPrimaryGreen)),
+              const SliverToBoxAdapter(
+                child: ListCardsSkeleton(count: 4, cardHeight: 100),
               )
             else if (_errorMessage != null)
               SliverFillRemaining(

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api_constants.dart';
 import 'auth_session.dart';
 import 'login_screen.dart';
+import 'skeleton_loader.dart';
 
 // =============================================================================
 // WORKACK DESIGN TOKENS
@@ -570,14 +571,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (_successMsg != null) _buildSuccessBanner(),
               if (_errorMsg != null) _buildErrorBanner(),
               if (_isLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: CircularProgressIndicator(
-                      color: _ProfileColors.primaryTeal,
-                    ),
-                  ),
-                )
+                const ProfileSkeleton()
               else ...[
                 _AnimatedCard(
                   delayMs: 0,
@@ -1464,14 +1458,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                     ),
                   ),
                   child: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
+                      ? const SkeletonButtonContent(label: 'Saving...')
                       : Text(
                           'Save Changes',
                           style: GoogleFonts.inter(
@@ -1692,14 +1679,7 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                 ),
               ),
               child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
+                  ? const SkeletonButtonContent(label: 'Updating...')
                   : const Text('Save New Password'),
             ),
           ),
