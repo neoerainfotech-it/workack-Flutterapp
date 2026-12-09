@@ -20,6 +20,7 @@ class _TasksScreenState extends State<TasksScreen> {
     'In Progress',
     'Blocked',
     'Completed',
+    'Verified',
   ];
 
   final TextEditingController _searchController = TextEditingController();
@@ -67,8 +68,10 @@ class _TasksScreenState extends State<TasksScreen> {
   List<TaskItem> get _filteredTasks {
     final query = _searchQuery.trim().toLowerCase();
     return _tasks.where((task) {
-      final matchesStatus =
-          _selectedStatus == 'All' || task.status == _selectedStatus;
+      final matchesStatus = _selectedStatus == 'All' ||
+          (_selectedStatus == 'Verified'
+              ? task.isVerified
+              : task.status == _selectedStatus);
       if (!matchesStatus) return false;
       if (query.isEmpty) return true;
       return task.title.toLowerCase().contains(query) ||
@@ -80,6 +83,7 @@ class _TasksScreenState extends State<TasksScreen> {
 
   int _countByStatus(String status) {
     if (status == 'All') return _tasks.length;
+    if (status == 'Verified') return _tasks.where((t) => t.isVerified).length;
     return _tasks.where((t) => t.status == status).length;
   }
 
@@ -539,6 +543,14 @@ class _TaskCard extends StatelessWidget {
                       textColor: statusStyle.text,
                       bgColor: statusStyle.bg,
                     ),
+                    if (task.isVerified) ...[
+                      const SizedBox(width: 6),
+                      const _PillBadge(
+                        label: 'Verified',
+                        textColor: Color(0xFF065F46),
+                        bgColor: Color(0xFFD1FAE5),
+                      ),
+                    ],
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -585,6 +597,33 @@ class _TaskCard extends StatelessWidget {
                       height: 1.4,
                       color: const Color(0xFF64748B),
                     ),
+                  ),
+                ],
+                if (task.assignedBy.isNotEmpty || task.assignedTo.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (task.assignedBy.isNotEmpty)
+                        Text(
+                          'Assigned by ${task.assignedBy}',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: kPrimaryGreen,
+                          ),
+                        ),
+                      if (task.assignedTo.isNotEmpty)
+                        Text(
+                          '• To ${task.assignedTo}',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF475569),
+                          ),
+                        ),
+                    ],
                   ),
                 ],
                 if (task.status == 'Blocked' &&
@@ -732,6 +771,7 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
   final TextEditingController _commentController = TextEditingController();
 
   bool _isSaving = false;
+  bool _isVerifying = false;
   bool _isPostingComment = false;
 
   @override
@@ -797,6 +837,34 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFBE123C),
+        ),
+      );
+    }
+  }
+
+  Future<void> _verifyTask() async {
+    setState(() => _isVerifying = true);
+    try {
+      final updated = await TaskApiService.verifyTask(taskId: _task.id);
+      if (!mounted) return;
+      setState(() {
+        _task = updated.isVerified ? updated : updated.copyWith(isVerified: true);
+        _isVerifying = false;
+      });
+      widget.onTaskUpdated(_task);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Task verified'),
+          backgroundColor: kPrimaryGreen,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isVerifying = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
@@ -916,6 +984,89 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                   fontSize: 14,
                   height: 1.45,
                   color: const Color(0xFF475569),
+                ),
+              ),
+            ],
+            if (_task.assignedBy.isNotEmpty ||
+                _task.assignedTo.isNotEmpty ||
+                _task.isVerified) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_task.assignedBy.isNotEmpty)
+                      Text(
+                        'Assigned By: ${_task.assignedBy}',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: kTextDark,
+                        ),
+                      ),
+                    if (_task.assignedTo.isNotEmpty)
+                      Text(
+                        'Assigned To: ${_task.assignedTo}',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: kTextDark,
+                        ),
+                      ),
+                    Text(
+                      _task.isVerified
+                          ? 'Verification: Verified${_task.verifiedBy.isNotEmpty ? ' by ${_task.verifiedBy}' : ''}'
+                          : 'Verification: Pending Verification',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _task.isVerified
+                            ? const Color(0xFF065F46)
+                            : const Color(0xFFB45309),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (_task.status == 'Completed' && !_task.isVerified) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _isVerifying ? null : _verifyTask,
+                  icon: _isVerifying
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: kPrimaryGreen,
+                          ),
+                        )
+                      : const Icon(Icons.verified_outlined, size: 18),
+                  label: Text(
+                    _isVerifying ? 'Verifying...' : 'Verify Completed Task',
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: kPrimaryGreen,
+                    side: const BorderSide(color: kPrimaryGreen),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
                 ),
               ),
             ],

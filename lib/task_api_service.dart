@@ -78,12 +78,21 @@ class TaskApiService {
   }
 
   static List<dynamic> _extractListPayload(dynamic decoded) {
-    if (decoded is List) return decoded;
-    if (decoded is Map<String, dynamic>) {
-      final candidate = decoded['data'] ?? decoded['tasks'] ?? decoded['items'];
-      if (candidate is List) return candidate;
+    dynamic current = decoded;
+    for (int i = 0; i < 4; i++) {
+      if (current is List) return current;
+      if (current is Map<String, dynamic>) {
+        final next = current['tasks'] ??
+            current['assignedTasks'] ??
+            current['items'] ??
+            current['data'];
+        if (next == null) break;
+        current = next;
+      } else {
+        break;
+      }
     }
-    return const [];
+    return current is List ? current : const [];
   }
 
   static Map<String, dynamic>? _extractMapPayload(
@@ -130,6 +139,10 @@ class TaskApiService {
     final uri = Uri.parse('$baseUrl/$taskId/status');
     final payload = <String, dynamic>{
       'status': status,
+      if (progress != null) 'progress': progress.clamp(0, 100),
+      if (blockedReason != null && blockedReason.isNotEmpty)
+        'blockedReason': blockedReason,
+      if (clearBlockedReason) 'blockedReason': null,
     };
 
     final response = await http
@@ -220,6 +233,48 @@ class TaskApiService {
       message: message.trim(),
       timestamp: 'Just now',
     );
+  }
+
+  static Future<TaskItem> verifyTask({
+    required String taskId,
+    bool verified = true,
+  }) async {
+    final auth = await _readAuthContext();
+    final hdrs = _buildHeaders(auth.token, includeJsonContentType: true);
+
+    var response = await http
+        .patch(
+          Uri.parse('$baseUrl/$taskId/verify'),
+          headers: hdrs,
+          body: jsonEncode({'verified': verified, 'isVerified': verified}),
+        )
+        .timeout(_timeout);
+
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      response = await http
+          .patch(
+            Uri.parse('$baseUrl/$taskId/status'),
+            headers: hdrs,
+            body: jsonEncode({
+              'status': 'Completed',
+              'verified': verified,
+              'isVerified': verified,
+            }),
+          )
+          .timeout(_timeout);
+    }
+
+    final decoded = _decodeBody(response, 'verify task');
+    final data = _extractMapPayload(decoded, preferredKey: 'task');
+    if (data != null &&
+        (data.containsKey('id') ||
+            data.containsKey('task_id') ||
+            data.containsKey('title') ||
+            data.containsKey('task_title'))) {
+      return TaskItem.fromJson(data);
+    }
+
+    throw Exception('Unexpected server response when verifying task');
   }
 
   static Future<TaskItem> createTask({

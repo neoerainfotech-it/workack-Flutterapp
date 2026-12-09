@@ -65,6 +65,11 @@ class TaskItem {
   final String? dueDate;
   final String? deadlineTimestamp;
   final String? blockedReason;
+  final String assignedBy;
+  final String assignedTo;
+  final bool isVerified;
+  final String verifiedBy;
+  final String? verifiedAt;
   final List<TaskComment> comments;
 
   TaskItem({
@@ -79,6 +84,11 @@ class TaskItem {
     this.dueDate,
     this.deadlineTimestamp,
     this.blockedReason,
+    this.assignedBy = '',
+    this.assignedTo = '',
+    this.isVerified = false,
+    this.verifiedBy = '',
+    this.verifiedAt,
     this.comments = const [],
   });
 
@@ -91,11 +101,26 @@ class TaskItem {
             .toList()
         : <TaskComment>[];
 
+    final rawStatus = (json['status'] ?? 'Todo').toString();
+    final rawVerified = json['isVerified'] ?? json['is_verified'] ?? json['verified'];
+    final verStatus = (json['verificationStatus'] ?? json['verification_status'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final isVerified = rawVerified == true ||
+        rawVerified == 1 ||
+        rawVerified?.toString() == '1' ||
+        rawVerified?.toString().toLowerCase() == 'true' ||
+        verStatus == 'verified' ||
+        rawStatus.trim().toLowerCase() == 'verified';
+
     return TaskItem(
       id: (json['id'] ?? json['task_id'] ?? '').toString(),
       title: (json['title'] ?? json['task_title'] ?? 'Untitled Task').toString(),
       description: (json['description'] ?? '').toString(),
-      status: _normalizeStatus((json['status'] ?? 'Todo').toString()),
+      status: isVerified && rawStatus.trim().toLowerCase() == 'verified'
+          ? 'Completed'
+          : _normalizeStatus(rawStatus),
       priority: _normalizePriority((json['priority'] ?? 'Medium').toString()),
       project:
           (json['project'] ?? json['project_name'] ?? 'General').toString(),
@@ -106,6 +131,28 @@ class TaskItem {
           json['deadline_timestamp']?.toString(),
       blockedReason:
           json['blockedReason']?.toString() ?? json['blocked_reason']?.toString(),
+      assignedBy: (json['assignedByName'] ??
+              json['assigned_by_name'] ??
+              json['assignedBy'] ??
+              json['assigned_by'] ??
+              json['createdByName'] ??
+              '')
+          .toString(),
+      assignedTo: (json['assignedToName'] ??
+              json['assigned_to_name'] ??
+              json['assigneeName'] ??
+              json['assignedTo'] ??
+              json['assigned_to'] ??
+              '')
+          .toString(),
+      isVerified: isVerified,
+      verifiedBy: (json['verifiedByName'] ??
+              json['verified_by_name'] ??
+              json['verifiedBy'] ??
+              json['verified_by'] ??
+              '')
+          .toString(),
+      verifiedAt: json['verifiedAt']?.toString() ?? json['verified_at']?.toString(),
       comments: parsedComments,
     );
   }
@@ -122,6 +169,11 @@ class TaskItem {
         'dueDate': dueDate,
         'deadlineTimestamp': deadlineTimestamp,
         'blockedReason': blockedReason,
+        'assignedBy': assignedBy,
+        'assignedTo': assignedTo,
+        'isVerified': isVerified,
+        'verifiedBy': verifiedBy,
+        'verifiedAt': verifiedAt,
         'comments': comments.map((c) => c.toJson()).toList(),
       };
 
@@ -138,6 +190,11 @@ class TaskItem {
     String? deadlineTimestamp,
     String? blockedReason,
     bool clearBlockedReason = false,
+    String? assignedBy,
+    String? assignedTo,
+    bool? isVerified,
+    String? verifiedBy,
+    String? verifiedAt,
     List<TaskComment>? comments,
   }) {
     return TaskItem(
@@ -153,6 +210,11 @@ class TaskItem {
       deadlineTimestamp: deadlineTimestamp ?? this.deadlineTimestamp,
       blockedReason:
           clearBlockedReason ? null : (blockedReason ?? this.blockedReason),
+      assignedBy: assignedBy ?? this.assignedBy,
+      assignedTo: assignedTo ?? this.assignedTo,
+      isVerified: isVerified ?? this.isVerified,
+      verifiedBy: verifiedBy ?? this.verifiedBy,
+      verifiedAt: verifiedAt ?? this.verifiedAt,
       comments: comments ?? this.comments,
     );
   }
