@@ -102,14 +102,8 @@ class _SplashScreenState extends State<SplashScreen>
     super.didChangeDependencies();
     if (!_precached) {
       _precached = true;
-      for (final path in const [
-        'assets/images/logo.png',
-        'assets/images/mockup_1.png',
-        'assets/images/mockup_2.png',
-        'assets/images/mockup_3.png',
-      ]) {
-        precacheImage(AssetImage(path), context).catchError((_) {});
-      }
+      precacheImage(const AssetImage('assets/images/logo.png'), context)
+          .catchError((_) {});
     }
   }
 
