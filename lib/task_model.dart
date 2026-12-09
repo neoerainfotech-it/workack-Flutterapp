@@ -65,6 +65,9 @@ class TaskItem {
   final String? dueDate;
   final String? deadlineTimestamp;
   final String? blockedReason;
+  final String assignedByName;
+  final String assignedByRole;
+  final String assigneeName;
   final List<TaskComment> comments;
 
   TaskItem({
@@ -79,8 +82,31 @@ class TaskItem {
     this.dueDate,
     this.deadlineTimestamp,
     this.blockedReason,
+    this.assignedByName = '',
+    this.assignedByRole = '',
+    this.assigneeName = '',
     this.comments = const [],
   });
+
+  String get assignerInitials {
+    final parts = assignedByName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  static String _pickNonEmpty(List<dynamic> candidates) {
+    for (final raw in candidates) {
+      if (raw == null) continue;
+      final str = raw.toString().trim();
+      if (str.isNotEmpty && str != 'null') return str;
+    }
+    return '';
+  }
 
   factory TaskItem.fromJson(Map<String, dynamic> json) {
     final rawComments = json['comments'];
@@ -90,6 +116,64 @@ class TaskItem {
             .map(TaskComment.fromJson)
             .toList()
         : <TaskComment>[];
+
+    final Map<String, dynamic>? assignedByMap =
+        json['assignedBy'] is Map<String, dynamic>
+            ? json['assignedBy'] as Map<String, dynamic>
+            : (json['assigned_by'] is Map<String, dynamic>
+                ? json['assigned_by'] as Map<String, dynamic>
+                : (json['creator'] is Map<String, dynamic>
+                    ? json['creator'] as Map<String, dynamic>
+                    : null));
+
+    final Map<String, dynamic>? assigneeMap =
+        json['assignee'] is Map<String, dynamic>
+            ? json['assignee'] as Map<String, dynamic>
+            : (json['assignedTo'] is Map<String, dynamic>
+                ? json['assignedTo'] as Map<String, dynamic>
+                : (json['assigned_to'] is Map<String, dynamic>
+                    ? json['assigned_to'] as Map<String, dynamic>
+                    : null));
+
+    final resolvedAssignerName = _pickNonEmpty([
+      json['assigned_by_name'],
+      json['assignedByName'],
+      json['creator_name'],
+      json['creatorName'],
+      json['created_by_name'],
+      json['createdByName'],
+      assignedByMap?['full_name'],
+      assignedByMap?['fullName'],
+      assignedByMap?['name'],
+      if (json['assignedBy'] is String) json['assignedBy'],
+      if (json['assigned_by'] is String) json['assigned_by'],
+    ]);
+
+    final resolvedAssignerRole = _pickNonEmpty([
+      json['assigned_by_role'],
+      json['assignedByRole'],
+      json['creator_role'],
+      json['creatorRole'],
+      json['created_by_role'],
+      json['createdByRole'],
+      assignedByMap?['role_name'],
+      assignedByMap?['roleName'],
+      assignedByMap?['role'],
+      assignedByMap?['designation'],
+      assignedByMap?['job_title'],
+    ]);
+
+    final resolvedAssigneeName = _pickNonEmpty([
+      json['assigned_to_name'],
+      json['assignedToName'],
+      json['assignee_name'],
+      json['assigneeName'],
+      assigneeMap?['full_name'],
+      assigneeMap?['fullName'],
+      assigneeMap?['name'],
+      if (json['assignee'] is String) json['assignee'],
+      if (json['assignedTo'] is String) json['assignedTo'],
+    ]);
 
     return TaskItem(
       id: (json['id'] ?? json['task_id'] ?? '').toString(),
@@ -106,6 +190,9 @@ class TaskItem {
           json['deadline_timestamp']?.toString(),
       blockedReason:
           json['blockedReason']?.toString() ?? json['blocked_reason']?.toString(),
+      assignedByName: resolvedAssignerName,
+      assignedByRole: resolvedAssignerRole,
+      assigneeName: resolvedAssigneeName,
       comments: parsedComments,
     );
   }
@@ -122,6 +209,9 @@ class TaskItem {
         'dueDate': dueDate,
         'deadlineTimestamp': deadlineTimestamp,
         'blockedReason': blockedReason,
+        'assignedByName': assignedByName,
+        'assignedByRole': assignedByRole,
+        'assigneeName': assigneeName,
         'comments': comments.map((c) => c.toJson()).toList(),
       };
 
@@ -138,6 +228,9 @@ class TaskItem {
     String? deadlineTimestamp,
     String? blockedReason,
     bool clearBlockedReason = false,
+    String? assignedByName,
+    String? assignedByRole,
+    String? assigneeName,
     List<TaskComment>? comments,
   }) {
     return TaskItem(
@@ -153,6 +246,9 @@ class TaskItem {
       deadlineTimestamp: deadlineTimestamp ?? this.deadlineTimestamp,
       blockedReason:
           clearBlockedReason ? null : (blockedReason ?? this.blockedReason),
+      assignedByName: assignedByName ?? this.assignedByName,
+      assignedByRole: assignedByRole ?? this.assignedByRole,
+      assigneeName: assigneeName ?? this.assigneeName,
       comments: comments ?? this.comments,
     );
   }

@@ -303,6 +303,80 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     super.dispose();
   }
 
+  String? _cleanValue(dynamic raw) {
+    if (raw == null) return null;
+    final s = raw.toString().trim();
+    if (s.isEmpty ||
+        s == '—' ||
+        s == '-' ||
+        s == 'null' ||
+        s == 'N/A' ||
+        s == '--:--' ||
+        s == '--') {
+      return null;
+    }
+    return s;
+  }
+
+  DateTime? _parseDateTimeFlexible(String? raw, {DateTime? referenceDate}) {
+    final clean = _cleanValue(raw);
+    if (clean == null) return null;
+
+    final direct = DateTime.tryParse(clean);
+    if (direct != null) {
+      final hasExplicitOffset = RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(clean);
+      return (direct.isUtc || hasExplicitOffset) ? direct.toLocal() : direct;
+    }
+
+    final ref = referenceDate ?? DateTime.now();
+    final time24 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$').firstMatch(clean);
+    if (time24 != null) {
+      final h = int.parse(time24.group(1)!);
+      final m = int.parse(time24.group(2)!);
+      final s = int.tryParse(time24.group(3) ?? '0') ?? 0;
+      return DateTime(ref.year, ref.month, ref.day, h, m, s);
+    }
+
+    final time12 =
+        RegExp(r'^(\d{1,2}):(\d{2})\s*(am|pm)$', caseSensitive: false)
+            .firstMatch(clean);
+    if (time12 != null) {
+      int h = int.parse(time12.group(1)!);
+      final m = int.parse(time12.group(2)!);
+      final period = time12.group(3)!.toLowerCase();
+      if (period == 'pm' && h < 12) h += 12;
+      if (period == 'am' && h == 12) h = 0;
+      return DateTime(ref.year, ref.month, ref.day, h, m);
+    }
+
+    return null;
+  }
+
+  int _parseDurationMinutes(dynamic raw) {
+    if (raw == null) return 0;
+    if (raw is num) return raw.round();
+    final str = raw.toString().trim();
+    if (str.isEmpty) return 0;
+    final asInt = int.tryParse(str);
+    if (asInt != null) return asInt;
+    final hm = RegExp(r'(\d+)\s*h(?:\s*(\d+)\s*m)?', caseSensitive: false)
+        .firstMatch(str);
+    if (hm != null) {
+      final h = int.parse(hm.group(1)!);
+      final m = int.tryParse(hm.group(2) ?? '0') ?? 0;
+      return h * 60 + m;
+    }
+    final digits = RegExp(r'\d+').firstMatch(str)?.group(0);
+    return digits != null ? (int.tryParse(digits) ?? 0) : 0;
+  }
+
+  String _formatBreakDuration(int mins) {
+    if (mins < 60) return '$mins min';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return m == 0 ? '${h}h 0m' : '${h}h ${m}m';
+  }
+
   Future<void> fetchAttendanceHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -336,16 +410,21 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       final matchedLogs = <Map<String, dynamic>>[];
 
       for (final item in rawList.whereType<Map<String, dynamic>>()) {
-        final rawCheckIn =
-            (item['check_in_time'] ?? item['checkInTime'] ?? item['checkIn'] ?? '')
-                .toString();
+        final rawCheckIn = _cleanValue(
+              item['check_in_time'] ??
+                  item['checkInTime'] ??
+                  item['check_in'] ??
+                  item['checkIn'] ??
+                  item['punch_in'],
+            ) ??
+            '';
         final rawDate = (item['date'] ?? '').toString();
 
         bool isSameDay = false;
         if (rawDate == targetIso || rawDate == targetDisplay) {
           isSameDay = true;
         } else {
-          final parsedIn = DateTime.tryParse(rawCheckIn);
+          final parsedIn = _parseDateTimeFlexible(rawCheckIn);
           if (parsedIn != null && _getDateKey(parsedIn) == targetIso) {
             isSameDay = true;
           } else {
@@ -357,16 +436,23 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         }
 
         if (isSameDay) {
+          final cleanCheckOut = _cleanValue(
+            item['check_out_time'] ??
+                item['checkOutTime'] ??
+                item['check_out'] ??
+                item['checkOut'] ??
+                item['punch_out'],
+          );
           matchedLogs.add({
-            'check_in_time': rawCheckIn.isNotEmpty && rawCheckIn != '—'
-                ? rawCheckIn
-                : null,
-            'check_out_time':
-                (item['check_out_time'] ?? item['checkOutTime'] ?? item['checkOut'])
-                    ?.toString(),
-            'break_minutes': item['break_minutes'] ??
-                item['breakMinutes'] ??
-                _parseBreakMinutes(item['breakDur'] ?? item['break_dur']),
+            'check_in_time': rawCheckIn.isNotEmpty ? rawCheckIn : null,
+            'check_out_time': cleanCheckOut,
+            'break_minutes': _parseDurationMinutes(
+              item['total_break_minutes'] ??
+                  item['break_minutes'] ??
+                  item['breakMinutes'] ??
+                  item['breakDur'] ??
+                  item['break_dur'],
+            ),
             'break_type':
                 (item['break_type'] ?? item['breakType'] ?? 'Break').toString(),
           });
@@ -383,8 +469,10 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           _attendanceLogs.sort((a, b) =>
               (a['check_in_time']?.toString() ?? '')
                   .compareTo(b['check_in_time']?.toString() ?? ''));
-          _attendanceDatabase[key]['checkInTime'] =
-              _attendanceLogs.first['check_in_time'];
+          if (key != _todayKey || _attendanceDatabase[key]['checkInTime'] == null) {
+            _attendanceDatabase[key]['checkInTime'] =
+                _attendanceLogs.first['check_in_time'];
+          }
         } else if (_selectedDate.isBefore(DateTime.now()) &&
             _getDateKey(_selectedDate) != _todayKey) {
           _attendanceDatabase[key]['checkInTime'] = null;
@@ -394,13 +482,6 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     } catch (e) {
       debugPrint("History Fetch Crash: $e");
     }
-  }
-
-  int _parseBreakMinutes(dynamic raw) {
-    if (raw == null) return 0;
-    if (raw is num) return raw.toInt();
-    final digits = RegExp(r'\d+').firstMatch(raw.toString())?.group(0);
-    return digits != null ? (int.tryParse(digits) ?? 0) : 0;
   }
 
   @override
@@ -531,18 +612,34 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       final meRes = responses[2];
       final annRes = responses[3];
 
+      Map<String, dynamic> rootToday = {};
       Map<String, dynamic> parsedToday = {};
       if (todayRes.statusCode >= 200 && todayRes.statusCode < 300) {
         final decoded = _decodeJsonSafe(todayRes.body);
         if (decoded is Map<String, dynamic>) {
-          parsedToday = decoded['session'] is Map<String, dynamic>
-              ? decoded['session'] as Map<String, dynamic>
-              : (decoded['today'] is Map<String, dynamic>
-                  ? decoded['today'] as Map<String, dynamic>
-                  : (decoded['data'] is Map<String, dynamic>
-                      ? decoded['data'] as Map<String, dynamic>
-                      : decoded));
+          rootToday = decoded['data'] is Map<String, dynamic>
+              ? decoded['data'] as Map<String, dynamic>
+              : decoded;
+          parsedToday = rootToday['attendance'] is Map<String, dynamic>
+              ? rootToday['attendance'] as Map<String, dynamic>
+              : (rootToday['session'] is Map<String, dynamic>
+                  ? rootToday['session'] as Map<String, dynamic>
+                  : (rootToday['today'] is Map<String, dynamic>
+                      ? rootToday['today'] as Map<String, dynamic>
+                      : rootToday));
         }
+      }
+
+      dynamic pickTodayField(List<String> keys) {
+        for (final key in keys) {
+          if (parsedToday.containsKey(key) && parsedToday[key] != null) {
+            return parsedToday[key];
+          }
+          if (rootToday.containsKey(key) && rootToday[key] != null) {
+            return rootToday[key];
+          }
+        }
+        return null;
       }
 
       double? parsedLat = _officeLat;
@@ -627,32 +724,56 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             todayMap['workState'] == WorkState.onBreak.index &&
             todayMap['breakStartTime'] != null;
 
-        final dynamic checkInRaw =
-            parsedToday['checkInTime'] ?? parsedToday['check_in_time'];
-        final dynamic checkOutRaw =
-            parsedToday['checkOutTime'] ?? parsedToday['check_out_time'];
-        final bool hasCheckIn = parsedToday['checkedIn'] == true ||
-            (checkInRaw != null && checkInRaw.toString().trim().isNotEmpty);
-        final bool hasCheckOut = parsedToday['checkedOut'] == true ||
-            (checkOutRaw != null && checkOutRaw.toString().trim().isNotEmpty);
+        final String? checkInRaw = _cleanValue(
+          pickTodayField([
+            'check_in_time',
+            'checkInTime',
+            'check_in',
+            'checkIn',
+            'punch_in',
+            'start_time',
+            'startTime',
+          ]),
+        );
+        final String? checkOutRaw = _cleanValue(
+          pickTodayField([
+            'check_out_time',
+            'checkOutTime',
+            'check_out',
+            'checkOut',
+            'punch_out',
+            'end_time',
+            'endTime',
+          ]),
+        );
+        final bool hasCheckIn =
+            pickTodayField(['checkedIn', 'checked_in']) == true ||
+                checkInRaw != null;
+        final bool hasCheckOut =
+            pickTodayField(['checkedOut', 'checked_out']) == true ||
+                checkOutRaw != null;
 
-        final dynamic activeBreak = parsedToday['activeBreak'] ??
-            parsedToday['currentBreak'] ??
-            parsedToday['break'];
+        final dynamic activeBreak = pickTodayField([
+          'activeBreak',
+          'active_break',
+          'currentBreak',
+          'current_break',
+          'break',
+        ]);
         final Map<String, dynamic>? activeBreakMap =
             activeBreak is Map<String, dynamic> ? activeBreak : null;
         final bool hasOpenBreakObject = activeBreakMap != null &&
-            (activeBreakMap['endTime'] ?? activeBreakMap['end_time']) == null;
+            _cleanValue(activeBreakMap['endTime'] ?? activeBreakMap['end_time']) ==
+                null;
 
-        final rawState = (parsedToday['state'] ?? parsedToday['status'] ?? '')
-            .toString()
-            .toUpperCase()
-            .trim();
-        final bool isServerOnBreak = parsedToday['onBreak'] == true ||
-            rawState == 'BREAK' ||
-            rawState == 'ON_BREAK' ||
-            rawState == 'ON BREAK' ||
-            hasOpenBreakObject;
+        final rawState =
+            (pickTodayField(['state', 'status']) ?? '').toString().toUpperCase().trim();
+        final bool isServerOnBreak =
+            pickTodayField(['onBreak', 'on_break']) == true ||
+                rawState == 'BREAK' ||
+                rawState == 'ON_BREAK' ||
+                rawState == 'ON BREAK' ||
+                hasOpenBreakObject;
 
         if (hasCheckOut ||
             rawState == 'COMPLETED' ||
@@ -663,18 +784,18 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           todayMap['currentBreakType'] = null;
         } else if (isServerOnBreak) {
           todayMap['workState'] = WorkState.onBreak.index;
-          todayMap['breakStartTime'] ??= (activeBreakMap?['startTime'] ??
-                      activeBreakMap?['start_time'] ??
-                      parsedToday['breakStartTime'] ??
-                      parsedToday['break_start_time'])
-                  ?.toString() ??
+          todayMap['breakStartTime'] ??= _cleanValue(
+                activeBreakMap?['startTime'] ??
+                    activeBreakMap?['start_time'] ??
+                    pickTodayField(['breakStartTime', 'break_start_time']),
+              ) ??
               DateTime.now().toIso8601String();
-          final resolvedBreakType = (activeBreakMap?['breakType'] ??
-                  activeBreakMap?['reason'] ??
-                  parsedToday['breakType'] ??
-                  parsedToday['break_type'])
-              ?.toString();
-          if (resolvedBreakType != null && resolvedBreakType.isNotEmpty) {
+          final resolvedBreakType = _cleanValue(
+            activeBreakMap?['breakType'] ??
+                activeBreakMap?['reason'] ??
+                pickTodayField(['breakType', 'break_type', 'reason']),
+          );
+          if (resolvedBreakType != null) {
             todayMap['currentBreakType'] = resolvedBreakType;
           }
         } else if (hasCheckIn ||
@@ -682,7 +803,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             rawState == 'CHECKED IN' ||
             rawState == 'CHECKED_IN' ||
             rawState == 'PRESENT') {
-          if (parsedToday['onBreak'] == false ||
+          if (pickTodayField(['onBreak', 'on_break']) == false ||
               rawState == 'WORKING' ||
               !isLocallyOnBreak) {
             todayMap['workState'] = WorkState.checkedIn.index;
@@ -694,25 +815,93 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             todayMap['workState'] = WorkState.initial.index;
             todayMap['checkInTime'] = null;
             todayMap['checkOutTime'] = null;
+            todayMap['netWorkMinutes'] = null;
+            todayMap['totalHoursLabel'] = null;
+            todayMap['breakLogs'] = null;
           }
         }
 
-        final rawBreakSecs =
-            parsedToday['totalBreakSeconds'] ?? parsedToday['total_break_seconds'];
-        final rawBreakMins =
-            parsedToday['breakMinutes'] ?? parsedToday['break_minutes'];
-        final int serverBreak = rawBreakMins != null
-            ? (int.tryParse(rawBreakMins.toString()) ?? 0)
+        final dynamic rawBreakVal = pickTodayField([
+          'total_break_minutes',
+          'break_minutes',
+          'breakMinutes',
+          'totalBreakMinutes',
+          'totalBreakTime',
+          'break_time',
+        ]);
+        final dynamic rawBreakSecs = pickTodayField([
+          'totalBreakSeconds',
+          'total_break_seconds',
+        ]);
+        final int serverBreak = rawBreakVal != null
+            ? _parseDurationMinutes(rawBreakVal)
             : (rawBreakSecs is num ? (rawBreakSecs.toInt() ~/ 60) : 0);
         final int localBreak = todayMap['breakMinutes'] as int? ?? 0;
-        if (serverBreak > localBreak) {
-          todayMap['breakMinutes'] = serverBreak;
+        if (rawBreakVal != null || rawBreakSecs != null) {
+          if (!isLocallyOnBreak || serverBreak >= localBreak) {
+            todayMap['breakMinutes'] = serverBreak;
+          }
         }
 
-        if (checkInRaw != null && checkInRaw.toString().trim().isNotEmpty) {
+        final dynamic rawNetMins = pickTodayField([
+          'net_work_minutes',
+          'worked_minutes',
+          'total_minutes',
+          'netWorkMinutes',
+          'workedMinutes',
+          'duration_minutes',
+          'durationMinutes',
+        ]);
+        final dynamic rawNetSecs = pickTodayField([
+          'netWorkSeconds',
+          'net_work_seconds',
+        ]);
+        final dynamic rawTotalHours = pickTodayField([
+          'totalHours',
+          'total_hours',
+        ]);
+        if (rawNetMins != null) {
+          todayMap['netWorkMinutes'] = _parseDurationMinutes(rawNetMins);
+        } else if (rawNetSecs is num) {
+          todayMap['netWorkMinutes'] = rawNetSecs.toInt() ~/ 60;
+        } else if (rawTotalHours != null) {
+          if (rawTotalHours is num) {
+            todayMap['netWorkMinutes'] = (rawTotalHours.toDouble() * 60).round();
+          } else {
+            final cleanHours = _cleanValue(rawTotalHours);
+            if (cleanHours != null) {
+              todayMap['totalHoursLabel'] = cleanHours;
+              todayMap['netWorkMinutes'] = _parseDurationMinutes(cleanHours);
+            }
+          }
+        }
+
+        final dynamic rawBreaksList = pickTodayField([
+          'breaks',
+          'breakHistory',
+          'break_history',
+        ]);
+        if (rawBreaksList is List) {
+          todayMap['breakLogs'] = rawBreaksList
+              .whereType<Map<String, dynamic>>()
+              .map((b) => <String, dynamic>{
+                    'breakType': _cleanValue(
+                          b['breakType'] ?? b['break_type'] ?? b['reason'],
+                        ) ??
+                        'Break',
+                    'startTime': _cleanValue(b['startTime'] ?? b['start_time']),
+                    'endTime': _cleanValue(b['endTime'] ?? b['end_time']),
+                    'durationMinutes': _parseDurationMinutes(
+                      b['durationMinutes'] ?? b['duration_minutes'] ?? b['minutes'],
+                    ),
+                  })
+              .toList();
+        }
+
+        if (checkInRaw != null) {
           todayMap['checkInTime'] = checkInRaw;
         }
-        if (checkOutRaw != null && checkOutRaw.toString().trim().isNotEmpty) {
+        if (checkOutRaw != null) {
           todayMap['checkOutTime'] = checkOutRaw;
         }
       });
@@ -776,59 +965,94 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   }
 
   String _formatTime(String? timeStr) {
-    if (timeStr == null || timeStr.isEmpty) return "--:--";
-    try {
-      DateTime time = DateTime.parse(timeStr);
+    final clean = _cleanValue(timeStr);
+    if (clean == null) return "--:--";
+    final time = _parseDateTimeFlexible(clean);
+    if (time != null) {
       int h = time.hour;
-      int m = time.minute;
-      String ampm = h >= 12 ? "pm" : "am";
+      final int m = time.minute;
+      final String ampm = h >= 12 ? "pm" : "am";
       h = h % 12;
       if (h == 0) h = 12;
       return "$h:${m.toString().padLeft(2, '0')} $ampm";
-    } catch (e) {
-      return "--:--"; 
     }
+    if (RegExp(r'^\d{1,2}:\d{2}').hasMatch(clean)) {
+      return clean.toLowerCase();
+    }
+    return "--:--";
   }
 
   String _calculateTotalHours(Map<String, dynamic> data) {
     int totalMinutes = 0;
-    int breakMins = data['breakMinutes'] as int? ?? 0;
+    final int breakMins = _calculateTotalBreak(data);
 
+    final String? checkInStr = _cleanValue(data['checkInTime']);
+    final String? checkOutStr = _cleanValue(data['checkOutTime']);
+    final DateTime? checkIn = _parseDateTimeFlexible(
+      checkInStr,
+      referenceDate: _recentDays[_selectedDateIndex],
+    );
+    final DateTime? checkOut = _parseDateTimeFlexible(
+      checkOutStr,
+      referenceDate: _recentDays[_selectedDateIndex],
+    );
+
+    bool hasCompletedLog = false;
     if (_attendanceLogs.isNotEmpty) {
-      for (var log in _attendanceLogs) {
-        if (log['check_in_time'] != null && log['check_out_time'] != null) {
-          DateTime inTime = DateTime.parse(log['check_in_time']);
-          DateTime outTime = DateTime.parse(log['check_out_time']);
-          totalMinutes += outTime.difference(inTime).inMinutes;
+      for (final log in _attendanceLogs) {
+        final inDt = _parseDateTimeFlexible(
+          log['check_in_time']?.toString(),
+          referenceDate: _recentDays[_selectedDateIndex],
+        );
+        final outDt = _parseDateTimeFlexible(
+          log['check_out_time']?.toString(),
+          referenceDate: _recentDays[_selectedDateIndex],
+        );
+        if (inDt != null && outDt != null) {
+          hasCompletedLog = true;
+          totalMinutes += outDt.difference(inDt).inMinutes;
         }
-      }
-    } else {
-      if (data['checkInTime'] == null) return "--";
-      DateTime checkIn = DateTime.parse(data['checkInTime'] as String);
-      DateTime endTime = data['checkOutTime'] != null ? DateTime.parse(data['checkOutTime'] as String) : DateTime.now();
-      
-      if (data['checkOutTime'] == null && _viewingKey != _todayKey) {
-        endTime = DateTime(checkIn.year, checkIn.month, checkIn.day, 23, 59);
-      }
-      totalMinutes = endTime.difference(checkIn).inMinutes;
-
-      if (data['workState'] == WorkState.onBreak.index && data['breakStartTime'] != null) {
-        breakMins += DateTime.now().difference(DateTime.parse(data['breakStartTime'] as String)).inMinutes;
       }
     }
 
-    int netWorkingMinutes = totalMinutes - breakMins;
-    if (netWorkingMinutes < 0) netWorkingMinutes = 0;
+    if (hasCompletedLog) {
+      final int net = (totalMinutes - breakMins) < 0 ? 0 : (totalMinutes - breakMins);
+      return "${net ~/ 60}h ${net % 60}m";
+    }
 
-    int hours = netWorkingMinutes ~/ 60;
-    int mins = netWorkingMinutes % 60;
-    return "${hours}h ${mins}m";
+    if (checkIn != null) {
+      DateTime endTime = checkOut ?? DateTime.now();
+      if (checkOut == null && _viewingKey != _todayKey) {
+        endTime = DateTime(checkIn.year, checkIn.month, checkIn.day, 23, 59);
+      }
+      totalMinutes = endTime.difference(checkIn).inMinutes;
+      final int net = (totalMinutes - breakMins) < 0 ? 0 : (totalMinutes - breakMins);
+      return "${net ~/ 60}h ${net % 60}m";
+    }
+
+    final int? serverNet = data['netWorkMinutes'] as int?;
+    if (serverNet != null) {
+      final safe = serverNet < 0 ? 0 : serverNet;
+      return "${safe ~/ 60}h ${safe % 60}m";
+    }
+
+    final String? label = _cleanValue(data['totalHoursLabel']);
+    if (label != null) return label;
+
+    return "--";
   }
 
   int _calculateTotalBreak(Map<String, dynamic> data) {
-    int breakMins = data['breakMinutes'] as int? ?? 0;
-    if (data['workState'] == WorkState.onBreak.index && data['breakStartTime'] != null && _viewingKey == _todayKey) {
-      breakMins += DateTime.now().difference(DateTime.parse(data['breakStartTime'] as String)).inMinutes;
+    int breakMins = (data['breakMinutes'] as num?)?.toInt() ?? 0;
+    if (data['workState'] == WorkState.onBreak.index &&
+        data['breakStartTime'] != null &&
+        _viewingKey == _todayKey) {
+      final parsedStart =
+          _parseDateTimeFlexible(data['breakStartTime']?.toString());
+      if (parsedStart != null) {
+        final diff = DateTime.now().difference(parsedStart).inMinutes;
+        if (diff > 0) breakMins += diff;
+      }
     }
     return breakMins;
   }
@@ -1213,41 +1437,116 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   }
 
   List<Widget> _buildActivityLog(Map<String, dynamic> data) {
-    List<Widget> logs = [];
+    final List<Widget> logs = [];
 
-    if (_attendanceLogs.isNotEmpty) {
-      for (var log in _attendanceLogs) {
-        if (log['check_in_time'] != null) {
-          logs.add(_buildTimelineItem("Checked In", _formatTime(log['check_in_time']?.toString()), Icons.login_rounded, kPrimaryGreen));
+    final String? checkInStr = _cleanValue(data['checkInTime']);
+    final String? checkOutStr = _cleanValue(data['checkOutTime']);
+    final dynamic rawBreakLogs = data['breakLogs'];
+    final int totalBreakMins = _calculateTotalBreak(data);
+
+    if (checkInStr != null) {
+      logs.add(_buildTimelineItem(
+        "Checked In",
+        _formatTime(checkInStr),
+        Icons.login_rounded,
+        kPrimaryGreen,
+      ));
+
+      if (rawBreakLogs is List && rawBreakLogs.isNotEmpty) {
+        for (final entry in rawBreakLogs.whereType<Map>()) {
+          final bType = _cleanValue(entry['breakType']) ?? 'Break';
+          final bStart = _cleanValue(entry['startTime']);
+          final bEnd = _cleanValue(entry['endTime']);
+          final bMins = (entry['durationMinutes'] as num?)?.toInt() ?? 0;
+
+          if (bStart != null && bEnd != null) {
+            logs.add(_buildTimelineItem(
+              "$bType (${bMins > 0 ? '${bMins}m' : 'Completed'})",
+              "${_formatTime(bStart)} → ${_formatTime(bEnd)}",
+              Icons.coffee_rounded,
+              Colors.orange,
+            ));
+          } else if (bStart != null) {
+            logs.add(_buildTimelineItem(
+              "$bType (Active)",
+              "Started ${_formatTime(bStart)}",
+              Icons.coffee_rounded,
+              Colors.orange,
+            ));
+          }
+        }
+      } else if (data['breakStartTime'] != null || totalBreakMins > 0) {
+        final String logBreakType =
+            _cleanValue(data['currentBreakType']) ?? 'Break';
+        final String breakTimeText = data['workState'] == WorkState.onBreak.index &&
+                data['breakStartTime'] != null
+            ? "Since ${_formatTime(data['breakStartTime']?.toString())} (${totalBreakMins}m)"
+            : "$totalBreakMins min total";
+        logs.add(_buildTimelineItem(
+          logBreakType,
+          breakTimeText,
+          Icons.coffee_rounded,
+          Colors.orange,
+        ));
+      }
+
+      if (checkOutStr != null) {
+        logs.add(_buildTimelineItem(
+          "Checked Out",
+          _formatTime(checkOutStr),
+          Icons.logout_rounded,
+          Colors.redAccent,
+        ));
+      }
+    } else if (_attendanceLogs.isNotEmpty) {
+      for (final log in _attendanceLogs) {
+        final logIn = _cleanValue(log['check_in_time']);
+        final logOut = _cleanValue(log['check_out_time']);
+        if (logIn != null) {
+          logs.add(_buildTimelineItem(
+            "Checked In",
+            _formatTime(logIn),
+            Icons.login_rounded,
+            kPrimaryGreen,
+          ));
         }
 
-        int breaks = int.tryParse(log['break_minutes']?.toString() ?? '0') ?? 0;
-        String logBreakType = log['break_type']?.toString() ?? 'Break';
+        final int breaks =
+            int.tryParse(log['break_minutes']?.toString() ?? '0') ?? 0;
+        final String logBreakType =
+            _cleanValue(log['break_type']) ?? 'Break';
         if (breaks > 0) {
-          logs.add(_buildTimelineItem(logBreakType, "$breaks min total", Icons.coffee_rounded, Colors.orange));
+          logs.add(_buildTimelineItem(
+            logBreakType,
+            "$breaks min total",
+            Icons.coffee_rounded,
+            Colors.orange,
+          ));
         }
 
-        if (log['check_out_time'] != null && log['check_out_time'].toString().isNotEmpty) {
-          logs.add(_buildTimelineItem("Checked Out", _formatTime(log['check_out_time']?.toString()), Icons.logout_rounded, Colors.redAccent));
+        if (logOut != null) {
+          logs.add(_buildTimelineItem(
+            "Checked Out",
+            _formatTime(logOut),
+            Icons.logout_rounded,
+            Colors.redAccent,
+          ));
         }
-      }
-    } else if (data['checkInTime'] != null) {
-      logs.add(_buildTimelineItem("Checked In", _formatTime(data['checkInTime'] as String?), Icons.login_rounded, kPrimaryGreen));
-
-      if (data['breakStartTime'] != null || (data['breakMinutes'] != null && (data['breakMinutes'] as int) > 0)) {
-        String logBreakType = data['currentBreakType'] ?? 'Break';
-        logs.add(_buildTimelineItem(logBreakType, "${_calculateTotalBreak(data)} min total", Icons.coffee_rounded, Colors.orange));
-      }
-
-      if (data['checkOutTime'] != null && data['checkOutTime'].toString().isNotEmpty) {
-        logs.add(_buildTimelineItem("Checked Out", _formatTime(data['checkOutTime'] as String?), Icons.logout_rounded, Colors.redAccent));
       }
     }
 
     if (logs.isEmpty) {
       logs.add(Padding(
         padding: const EdgeInsets.symmetric(vertical: 24.0),
-        child: Center(child: Text("No activity recorded for this date.", style: GoogleFonts.inter(color: kTextMuted, fontStyle: FontStyle.italic))),
+        child: Center(
+          child: Text(
+            "No activity recorded for this date.",
+            style: GoogleFonts.inter(
+              color: kTextMuted,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
       ));
     }
     return logs;
@@ -1281,15 +1580,26 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     var currentData = _getViewedData();
 
     if (_attendanceLogs.isNotEmpty) {
-      _attendanceLogs.sort((a, b) => (a['check_in_time'] ?? '').compareTo(b['check_in_time'] ?? ''));
-      currentData['checkInTime'] = _attendanceLogs.first['check_in_time'];
-      currentData['checkOutTime'] = _attendanceLogs.last['check_out_time'];
-      
-      int totalBreaks = 0;
-      for (var log in _attendanceLogs) {
-        totalBreaks += int.tryParse(log['break_minutes']?.toString() ?? '0') ?? 0;
+      _attendanceLogs.sort((a, b) =>
+          (a['check_in_time']?.toString() ?? '')
+              .compareTo(b['check_in_time']?.toString() ?? ''));
+      if (!isViewingToday || _cleanValue(currentData['checkInTime']) == null) {
+        currentData['checkInTime'] =
+            _cleanValue(_attendanceLogs.first['check_in_time']);
       }
-      currentData['breakMinutes'] = totalBreaks;
+      if (!isViewingToday || _cleanValue(currentData['checkOutTime']) == null) {
+        currentData['checkOutTime'] =
+            _cleanValue(_attendanceLogs.last['check_out_time']);
+      }
+
+      if (!isViewingToday) {
+        int totalBreaks = 0;
+        for (final log in _attendanceLogs) {
+          totalBreaks +=
+              int.tryParse(log['break_minutes']?.toString() ?? '0') ?? 0;
+        }
+        currentData['breakMinutes'] = totalBreaks;
+      }
     } else if (!isViewingToday) {
       currentData['checkInTime'] = null;
       currentData['checkOutTime'] = null;
@@ -1470,10 +1780,41 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                         crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 140, 
                       ),
                       children: [
-                        _buildGridCard("Check In", _formatTime(currentData['checkInTime'] as String?), currentData['checkInTime'] == null ? "Pending" : "Verified Identity", Icons.login_rounded),
-                        _buildGridCard("Check Out", _formatTime(currentData['checkOutTime'] as String?), currentData['checkOutTime'] == null ? (displayedState == WorkState.initial && currentData['checkInTime'] == null ? "Pending" : "Active Shift") : "Shift Ended", Icons.logout_rounded),
-                        _buildGridCard("Break Time", currentData['checkInTime'] == null ? "--:--" : "${_calculateTotalBreak(currentData)} min", "Total taken", Icons.coffee_rounded),
-                        _buildGridCard("Total Hours", _calculateTotalHours(currentData), "Active Work Time", Icons.access_time_rounded),
+                        _buildGridCard(
+                          "Check In",
+                          _formatTime(currentData['checkInTime']?.toString()),
+                          (_cleanValue(currentData['checkInTime']) == null &&
+                                  displayedState == WorkState.initial)
+                              ? "Pending"
+                              : "Verified Identity",
+                          Icons.login_rounded,
+                        ),
+                        _buildGridCard(
+                          "Check Out",
+                          _formatTime(currentData['checkOutTime']?.toString()),
+                          _cleanValue(currentData['checkOutTime']) == null
+                              ? ((displayedState == WorkState.initial &&
+                                      _cleanValue(currentData['checkInTime']) == null)
+                                  ? "Pending"
+                                  : "Active Shift")
+                              : "Shift Ended",
+                          Icons.logout_rounded,
+                        ),
+                        _buildGridCard(
+                          "Break Time",
+                          (_cleanValue(currentData['checkInTime']) == null &&
+                                  displayedState == WorkState.initial)
+                              ? "--:--"
+                              : _formatBreakDuration(_calculateTotalBreak(currentData)),
+                          "Total taken",
+                          Icons.coffee_rounded,
+                        ),
+                        _buildGridCard(
+                          "Total Hours",
+                          _calculateTotalHours(currentData),
+                          "Active Work Time",
+                          Icons.access_time_rounded,
+                        ),
                       ],
                     ),
                     const SizedBox(height: 32),
