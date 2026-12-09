@@ -80,6 +80,66 @@ class EmployeeProfileData {
   bool get isCfo =>
       roleName.toUpperCase() == 'CFO' || name.toLowerCase() == 'deepak';
 
+  static String _normalizeManagerValue(dynamic raw) {
+    if (raw == null) return '';
+    String resolved = '';
+    if (raw is Map) {
+      resolved = (raw['fullName'] ??
+              raw['full_name'] ??
+              raw['name'] ??
+              raw['displayName'] ??
+              raw['display_name'] ??
+              '')
+          .toString()
+          .trim();
+    } else {
+      resolved = raw.toString().trim();
+    }
+    if (resolved.isEmpty) return '';
+    final lower = resolved.toLowerCase();
+    if (lower == 'null' ||
+        lower == 'no manager assigned' ||
+        lower == 'none' ||
+        lower == 'n/a' ||
+        lower == 'na' ||
+        lower == 'unassigned' ||
+        lower == '-' ||
+        lower == '--') {
+      return '';
+    }
+    return resolved;
+  }
+
+  static String _extractManagerName(Map<String, dynamic> json) {
+    final sources = <Map<String, dynamic>>[
+      json,
+      if (json['profile'] is Map<String, dynamic>)
+        json['profile'] as Map<String, dynamic>,
+      if (json['employee'] is Map<String, dynamic>)
+        json['employee'] as Map<String, dynamic>,
+      if (json['user'] is Map<String, dynamic>)
+        json['user'] as Map<String, dynamic>,
+    ];
+    const keys = [
+      'reportingManager',
+      'managerName',
+      'reporting_manager_name',
+      'reportingManagerName',
+      'manager_name',
+      'manager',
+      'reporting_manager',
+    ];
+    for (final src in sources) {
+      for (final key in keys) {
+        final candidate = _normalizeManagerValue(src[key]);
+        if (candidate.isNotEmpty) {
+          return candidate;
+        }
+      }
+    }
+    return '';
+  }
+
   factory EmployeeProfileData.fromJson(Map<String, dynamic> json) {
     final rawSkills = json['skills'];
     List<String> parsedSkills = [];
@@ -131,7 +191,7 @@ class EmployeeProfileData {
       designation: (json['jobTitle'] ?? json['designation'] ?? json['title'] ?? '').toString(),
       roleName: (json['roleName'] ?? json['role_name'] ?? json['role'] ?? json['jobTitle'] ?? '').toString(),
       joiningDate: (json['joiningDate'] ?? json['joining_date'] ?? json['date_of_joining'] ?? '').toString(),
-      managerName: (json['managerName'] ?? json['manager_name'] ?? '').toString(),
+      managerName: _extractManagerName(json),
       workMode: (json['workMode'] ?? json['work_mode'] ?? '').toString(),
       skills: parsedSkills,
       availableLocations: parsedLocs,
@@ -191,6 +251,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
     };
   }
 
+  Map<String, dynamic> _unwrapProfilePayload(Map<String, dynamic> decoded) {
+    final Map<String, dynamic> root = decoded['data'] is Map<String, dynamic>
+        ? decoded['data'] as Map<String, dynamic>
+        : decoded;
+    final Map<String, dynamic> merged = <String, dynamic>{};
+
+    void mergeFrom(dynamic candidate) {
+      if (candidate is! Map<String, dynamic>) return;
+      candidate.forEach((key, value) {
+        if (value == null) return;
+        if (value is String && value.trim().isEmpty) return;
+        merged[key] = value;
+      });
+    }
+
+    mergeFrom(decoded);
+    mergeFrom(root);
+    mergeFrom(decoded['user']);
+    mergeFrom(decoded['employee']);
+    mergeFrom(decoded['profile']);
+    mergeFrom(root['user']);
+    mergeFrom(root['employee']);
+    mergeFrom(root['profile']);
+    final innerUser = root['user'] ?? decoded['user'];
+    if (innerUser is Map<String, dynamic>) {
+      mergeFrom(innerUser['employee']);
+      mergeFrom(innerUser['profile']);
+    }
+    return merged;
+  }
+
   Future<void> _fetchProfileData() async {
     setState(() {
       _isLoading = true;
@@ -228,13 +319,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
           decoded is Map<String, dynamic>) {
-        final dynamic userPayload = decoded['user'] is Map<String, dynamic>
-            ? decoded['user']
-            : (decoded['data'] is Map<String, dynamic>
-                ? decoded['data']
-                : decoded);
+        final userPayload = _unwrapProfilePayload(decoded);
 
-        if (userPayload is Map<String, dynamic> &&
+        if (userPayload.isNotEmpty &&
             decoded['success'] != false &&
             decoded['status']?.toString().toLowerCase() != 'error') {
           final parsed = EmployeeProfileData.fromJson(userPayload);
@@ -905,8 +992,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ===========================================================================
 
   Widget _buildEmploymentDetailsCard(String dept) {
-    final manager = _profile.managerName.isNotEmpty
-        ? _profile.managerName
+    final resolvedManager =
+        EmployeeProfileData._normalizeManagerValue(_profile.managerName);
+    final manager = resolvedManager.isNotEmpty
+        ? resolvedManager
         : 'No Manager Assigned';
     final empId =
         _profile.empId.isNotEmpty ? _profile.empId : 'Not Assigned';
