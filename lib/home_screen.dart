@@ -1,5 +1,6 @@
 import 'package:http/http.dart' as http;
-import 'api_constants.dart';             
+import 'api_constants.dart';
+import 'auth_session.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +38,25 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _bottomNavIndex = 0;
 
+<<<<<<< HEAD
+=======
+  late final List<Widget> _screens;
+
+  @override
+  void initState() {
+    super.initState();
+    _screens = [
+      const AttendanceDashboard(),
+      const ApplyLeaveScreen(),
+      const TasksScreen(),
+      AttendanceScreen(
+        onUnauthorized: () => AuthSession.handleUnauthorized(context),
+      ),
+      const ProfileScreen(),
+    ];
+  }
+
+>>>>>>> ee948e7f7f3fcf9aa3072f466bb322725372ceb2
   @override
   Widget build(BuildContext context) {
     final screens = [
@@ -221,7 +241,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   String? _readToken(SharedPreferences prefs) {
     final raw = prefs.getString(ApiConstants.tokenKey) ??
         prefs.getString('token') ??
-        prefs.getString('auth_token');
+        prefs.getString('auth_token') ??
+        prefs.getString('access_token');
     return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
   }
 
@@ -394,6 +415,11 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           .get(uri, headers: _authHeaders(token))
           .timeout(const Duration(seconds: 20));
 
+      if (response.statusCode == 401) {
+        if (!mounted) return;
+        await AuthSession.handleUnauthorized(context);
+        return;
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) return;
 
       final decoded = _decodeJsonSafe(response.body);
@@ -583,7 +609,10 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       }
 
       final token = _readToken(prefs);
-      if (token == null) return;
+      if (token == null) {
+        if (mounted) await AuthSession.handleUnauthorized(context);
+        return;
+      }
 
       final headers = _authHeaders(token);
       final responses = await Future.wait([
@@ -611,6 +640,14 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       final locRes = responses[1];
       final meRes = responses[2];
       final annRes = responses[3];
+
+      if (todayRes.statusCode == 401 ||
+          locRes.statusCode == 401 ||
+          meRes.statusCode == 401 ||
+          annRes.statusCode == 401) {
+        await AuthSession.handleUnauthorized(context);
+        return;
+      }
 
       Map<String, dynamic> rootToday = {};
       Map<String, dynamic> parsedToday = {};
@@ -1131,7 +1168,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         });
         
         _showInlineStatus("Checked In Successfully!");
-        _syncAttendanceWithServer('check_in', nowIso, lat: currentPosition.latitude, lon: currentPosition.longitude);
+        await _syncAttendanceWithServer('check_in', nowIso, lat: currentPosition.latitude, lon: currentPosition.longitude);
       } else {
         _startFaceScan(position: currentPosition); 
       }
@@ -1139,7 +1176,9 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     } catch (e) {
       debugPrint("🛑 INTERNAL GEOFENCE CRASH: $e");
       _showInlineStatus("GPS connection failed. Please try again.");
-      setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+      if (mounted) {
+        setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+      }
     }
   }
 
@@ -1153,7 +1192,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       backgroundColor: Colors.transparent,
       isDismissible: false, 
       builder: (context) => const FaceScanModal(), 
-    ).then((success) {
+    ).then((success) async {
       if (!mounted) return;
       if (success == true) {
         final nowIso = DateTime.now().toIso8601String(); 
@@ -1165,10 +1204,11 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         });
         
         _showInlineStatus("Identity Verified. Checked In!");
-        _syncAttendanceWithServer('check_in', nowIso, lat: position?.latitude, lon: position?.longitude);
+        await _syncAttendanceWithServer('check_in', nowIso, lat: position?.latitude, lon: position?.longitude);
       } else {
         setState(() => _swipePosition = 0.0);
       }
+      if (!mounted) return;
       setState(() => _isActionLocked = false); 
     });
   }
@@ -1403,6 +1443,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           debugPrint("Failed to get location on checkout");
         }
         
+        if (!mounted) return;
         final nowIso = DateTime.now().toIso8601String();
         final totalBreak = _calculateTotalBreak(_getViewedData());
 
@@ -1416,7 +1457,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         });
         
         _showInlineStatus("Checked Out for the day");
-        _syncAttendanceWithServer('check_out', nowIso, breakMins: totalBreak, lat: currentPosition?.latitude, lon: currentPosition?.longitude);
+        await _syncAttendanceWithServer('check_out', nowIso, breakMins: totalBreak, lat: currentPosition?.latitude, lon: currentPosition?.longitude);
       }, 
       child: const Text("Check Out", style: TextStyle(color: Colors.white)),
     );
@@ -2335,6 +2376,16 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           .timeout(const Duration(seconds: 15));
 
       logger.i('Server response [${response.statusCode}]: ${response.body}');
+      if (response.statusCode == 401) {
+        final decoded = _decodeJsonSafe(response.body);
+        final msg = decoded is Map
+            ? (decoded['message'] ?? decoded['error'])?.toString()
+            : null;
+        if (mounted) {
+          await AuthSession.handleUnauthorized(context, message: msg);
+        }
+        return;
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final decoded = _decodeJsonSafe(response.body);
         final msg = decoded is Map

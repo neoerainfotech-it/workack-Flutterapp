@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_constants.dart';
+import 'auth_session.dart';
 import 'wfh_model.dart';
 
 class WfhApiService {
@@ -63,6 +64,13 @@ class WfhApiService {
               .trim();
         }
       }
+      if (response.statusCode == 401) {
+        throw UnauthorizedException(
+          (msg != null && msg.isNotEmpty)
+              ? msg
+              : 'Session expired. Please log in again.',
+        );
+      }
       throw Exception(
         (msg != null && msg.isNotEmpty)
             ? msg
@@ -85,6 +93,9 @@ class WfhApiService {
   /// GET /my
   static Future<WfhDashboardData> getMyWfh() async {
     final headers = await _buildHeaders();
+    if (!headers.containsKey('Authorization')) {
+      throw const UnauthorizedException();
+    }
     final response = await http
         .get(Uri.parse('$baseUrl/my'), headers: headers)
         .timeout(_timeout);

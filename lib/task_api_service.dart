@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
+import 'auth_session.dart';
 import 'task_model.dart';
 
 class TaskApiService {
@@ -58,6 +59,13 @@ class TaskApiService {
       if (decoded is Map<String, dynamic>) {
         serverMessage =
             (decoded['message'] ?? decoded['error'])?.toString().trim();
+      }
+      if (response.statusCode == 401) {
+        throw UnauthorizedException(
+          serverMessage != null && serverMessage.isNotEmpty
+              ? serverMessage
+              : 'Session expired. Please log in again.',
+        );
       }
       throw Exception(
         serverMessage != null && serverMessage.isNotEmpty
@@ -114,6 +122,9 @@ class TaskApiService {
 
   static Future<List<TaskItem>> getMyTasks() async {
     final auth = await _readAuthContext();
+    if (auth.token.isEmpty) {
+      throw const UnauthorizedException();
+    }
     final uri = Uri.parse('$baseUrl/my-tasks');
 
     final response = await http

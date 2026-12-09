@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
+import 'auth_session.dart';
 import 'constants.dart';
 import 'wfh_api_service.dart';
 import 'wfh_model.dart';
@@ -60,6 +61,10 @@ class _WfhScreenState extends State<WfhScreen> {
         _dashboard = data;
         _isLoading = false;
       });
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -156,6 +161,10 @@ class _WfhScreenState extends State<WfhScreen> {
       setState(() => _cancellingId = null);
       _showSnack('WFH request cancelled.');
       await _loadWfhData();
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _cancellingId = null);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() => _cancellingId = null);
@@ -950,6 +959,10 @@ class _ApplyWfhModalSheetState extends State<_ApplyWfhModalSheet> {
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString().replaceFirst('Exception: ', '');

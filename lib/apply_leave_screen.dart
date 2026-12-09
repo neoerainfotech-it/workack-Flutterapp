@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
+import 'auth_session.dart';
 
 // =============================================================================
 // WORKACK DESIGN TOKENS
@@ -217,10 +218,11 @@ class HttpLeaveRepository implements LeaveRepository {
     final token = (prefs.getString(ApiConstants.tokenKey) ??
             prefs.getString('token') ??
             prefs.getString('auth_token') ??
+            prefs.getString('access_token') ??
             '')
         .trim();
     if (token.isEmpty) {
-      throw Exception('Session expired. Please log in again.');
+      throw const UnauthorizedException();
     }
     return (
       token: token,
@@ -265,6 +267,13 @@ class HttpLeaveRepository implements LeaveRepository {
               .join(', ')
               .trim();
         }
+      }
+      if (res.statusCode == 401) {
+        throw UnauthorizedException(
+          (msg != null && msg.isNotEmpty)
+              ? msg
+              : 'Session expired. Please log in again.',
+        );
       }
       throw Exception(
         (msg != null && msg.isNotEmpty)
@@ -742,6 +751,10 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
         _joiningDate = data.joiningDate;
         _isLoading = false;
       });
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      if (!silent) setState(() => _isLoading = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       if (!silent) {
@@ -881,6 +894,9 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
       if (!mounted) return;
       _showToast('Leave request cancelled.', isError: false);
       await _loadData();
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       _showToast(e.toString().replaceFirst('Exception: ', ''), isError: true);
@@ -2174,7 +2190,7 @@ class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
       firstDate: minDate,
       lastDate: now.add(const Duration(days: 365)),
     );
-    if (picked == null) return;
+    if (!mounted || picked == null) return;
     setState(() {
       if (isStart) {
         _startDate = picked;
@@ -2208,6 +2224,10 @@ class _ApplyLeaveModalSheetState extends State<_ApplyLeaveModalSheet> {
         reason: _reasonCtrl.text.trim(),
       );
       if (mounted) Navigator.of(context).pop(true);
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {

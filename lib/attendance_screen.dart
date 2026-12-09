@@ -6,9 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
+import 'auth_session.dart';
 
 // =============================================================================
 // WORKACK DESIGN TOKENS
@@ -548,7 +548,7 @@ class HttpAttendanceRepository implements AttendanceRepository {
   final http.Client _client;
 
   HttpAttendanceRepository({
-    this.baseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
+    this.baseUrl = '${ApiConstants.baseUrl}/',
     this.tokenProvider,
     http.Client? client,
   }) : _client = client ?? http.Client();
@@ -559,10 +559,7 @@ class HttpAttendanceRepository implements AttendanceRepository {
     if (tokenProvider != null) {
       return tokenProvider!();
     }
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(ApiConstants.tokenKey) ??
-        prefs.getString('token') ??
-        prefs.getString('auth_token');
+    return AuthSession.getToken();
   }
 
   Map<String, String> _bearerHeaders(String? token) {
@@ -644,8 +641,18 @@ class HttpAttendanceRepository implements AttendanceRepository {
     }
 
     final cleanBody = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = jsonDecode(cleanBody);
-    return AttendanceResponse.fromJson(decoded);
+    if (cleanBody.isEmpty) {
+      return AttendanceResponse.fromJson(const <String, dynamic>{});
+    }
+    try {
+      final decoded = jsonDecode(cleanBody);
+      return AttendanceResponse.fromJson(decoded);
+    } on FormatException {
+      throw AttendanceApiException(
+        'Invalid attendance response from server.',
+        statusCode: res.statusCode,
+      );
+    }
   }
 
   @override
@@ -667,7 +674,15 @@ class HttpAttendanceRepository implements AttendanceRepository {
     }
 
     final cleanBody = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = jsonDecode(cleanBody);
+    if (cleanBody.isEmpty) {
+      return const WorkSession();
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(cleanBody);
+    } on FormatException {
+      return const WorkSession();
+    }
     if (decoded is Map<String, dynamic>) {
       final root = decoded['data'] is Map<String, dynamic>
           ? decoded['data'] as Map<String, dynamic>
@@ -703,7 +718,7 @@ class AttendanceScreen extends StatefulWidget {
     this.employeeId,
     this.currentUser,
     this.repository,
-    this.apiBaseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
+    this.apiBaseUrl = '${ApiConstants.baseUrl}/',
     this.onUnauthorized,
     this.workSessionCard,
     this.isActiveTab = true,
@@ -796,6 +811,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       if (!mounted) return;
       setState(() => _session = session);
       _syncTimer();
+    } on AttendanceApiException catch (e) {
+      if (e.statusCode == 401 && mounted) {
+        if (widget.onUnauthorized != null) {
+          widget.onUnauthorized!.call();
+        } else {
+          AuthSession.handleUnauthorized(context, message: e.message);
+        }
+      }
     } catch (_) {
       // Non-fatal: session card or attendance response may still render.
     }
@@ -861,7 +884,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         _summary = null;
       });
       if (e.statusCode == 401) {
-        widget.onUnauthorized?.call();
+        if (widget.onUnauthorized != null) {
+          widget.onUnauthorized!.call();
+        } else {
+          AuthSession.handleUnauthorized(context, message: e.message);
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -1535,8 +1562,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             ),
           ),
           TextButton(
-            onPressed: _errorStatusCode == 401 && widget.onUnauthorized != null
-                ? widget.onUnauthorized
+            onPressed: _errorStatusCode == 401
+                ? () {
+                    if (widget.onUnauthorized != null) {
+                      widget.onUnauthorized!.call();
+                    } else {
+                      AuthSession.handleUnauthorized(context);
+                    }
+                  }
                 : _loadInitial,
             child: Text(
               _errorStatusCode == 401 ? 'Log In' : 'Retry',
