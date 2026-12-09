@@ -77,7 +77,10 @@ class _TasksScreenState extends State<TasksScreen> {
       return task.title.toLowerCase().contains(query) ||
           task.description.toLowerCase().contains(query) ||
           task.project.toLowerCase().contains(query) ||
-          task.sprint.toLowerCase().contains(query);
+          task.sprint.toLowerCase().contains(query) ||
+          task.assignedByName.toLowerCase().contains(query) ||
+          task.assignedByRole.toLowerCase().contains(query) ||
+          task.assigneeName.toLowerCase().contains(query);
     }).toList();
   }
 
@@ -599,6 +602,7 @@ class _TaskCard extends StatelessWidget {
                     ),
                   ),
                 ],
+<<<<<<< HEAD
                 if (task.assignedBy.isNotEmpty || task.assignedTo.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(
@@ -625,6 +629,11 @@ class _TaskCard extends StatelessWidget {
                         ),
                     ],
                   ),
+=======
+                if (task.assignedByName.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _AssignerRow(task: task),
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
                 ],
                 if (task.status == 'Blocked' &&
                     task.blockedReason != null &&
@@ -823,11 +832,22 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
               status: _selectedStatus,
             );
       if (!mounted) return;
+      final merged = updated.copyWith(
+        assignedByName: updated.assignedByName.isNotEmpty
+            ? updated.assignedByName
+            : _task.assignedByName,
+        assignedByRole: updated.assignedByRole.isNotEmpty
+            ? updated.assignedByRole
+            : _task.assignedByRole,
+        assigneeName: updated.assigneeName.isNotEmpty
+            ? updated.assigneeName
+            : _task.assigneeName,
+      );
       setState(() {
-        _task = updated;
+        _task = merged;
         _isSaving = false;
       });
-      widget.onTaskUpdated(updated);
+      widget.onTaskUpdated(merged);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Task updated'),
@@ -987,6 +1007,7 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                 ),
               ),
             ],
+<<<<<<< HEAD
             if (_task.assignedBy.isNotEmpty ||
                 _task.assignedTo.isNotEmpty ||
                 _task.isVerified) ...[
@@ -1067,6 +1088,20 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
+=======
+            if (_task.assignedByName.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _AssignerRow(task: _task),
+            ],
+            if (_task.assigneeName.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Assigned to ${_task.assigneeName}',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: kTextMuted,
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
                 ),
               ),
             ],
@@ -1519,6 +1554,65 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AssignerRow extends StatelessWidget {
+  final TaskItem task;
+
+  const _AssignerRow({required this.task});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 24,
+          height: 24,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: kPrimaryGreen.withValues(alpha: 0.12),
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            task.assignerInitials,
+            style: GoogleFonts.inter(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: kPrimaryGreen,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: 'by ${task.assignedByName}',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: kTextDark,
+                  ),
+                ),
+                if (task.assignedByRole.isNotEmpty)
+                  TextSpan(
+                    text: ' • ${task.assignedByRole}',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: kTextMuted,
+                    ),
+                  ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 }

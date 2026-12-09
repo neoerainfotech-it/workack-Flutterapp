@@ -65,11 +65,17 @@ class TaskItem {
   final String? dueDate;
   final String? deadlineTimestamp;
   final String? blockedReason;
+<<<<<<< HEAD
   final String assignedBy;
   final String assignedTo;
   final bool isVerified;
   final String verifiedBy;
   final String? verifiedAt;
+=======
+  final String assignedByName;
+  final String assignedByRole;
+  final String assigneeName;
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
   final List<TaskComment> comments;
 
   TaskItem({
@@ -84,13 +90,39 @@ class TaskItem {
     this.dueDate,
     this.deadlineTimestamp,
     this.blockedReason,
+<<<<<<< HEAD
     this.assignedBy = '',
     this.assignedTo = '',
     this.isVerified = false,
     this.verifiedBy = '',
     this.verifiedAt,
+=======
+    this.assignedByName = '',
+    this.assignedByRole = '',
+    this.assigneeName = '',
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
     this.comments = const [],
   });
+
+  String get assignerInitials {
+    final parts = assignedByName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  static String _pickNonEmpty(List<dynamic> candidates) {
+    for (final raw in candidates) {
+      if (raw == null) continue;
+      final str = raw.toString().trim();
+      if (str.isNotEmpty && str != 'null') return str;
+    }
+    return '';
+  }
 
   factory TaskItem.fromJson(Map<String, dynamic> json) {
     final rawComments = json['comments'];
@@ -101,6 +133,7 @@ class TaskItem {
             .toList()
         : <TaskComment>[];
 
+<<<<<<< HEAD
     final rawStatus = (json['status'] ?? 'Todo').toString();
     final rawVerified = json['isVerified'] ?? json['is_verified'] ?? json['verified'];
     final verStatus = (json['verificationStatus'] ?? json['verification_status'] ?? '')
@@ -113,6 +146,65 @@ class TaskItem {
         rawVerified?.toString().toLowerCase() == 'true' ||
         verStatus == 'verified' ||
         rawStatus.trim().toLowerCase() == 'verified';
+=======
+    final Map<String, dynamic>? assignedByMap =
+        json['assignedBy'] is Map<String, dynamic>
+            ? json['assignedBy'] as Map<String, dynamic>
+            : (json['assigned_by'] is Map<String, dynamic>
+                ? json['assigned_by'] as Map<String, dynamic>
+                : (json['creator'] is Map<String, dynamic>
+                    ? json['creator'] as Map<String, dynamic>
+                    : null));
+
+    final Map<String, dynamic>? assigneeMap =
+        json['assignee'] is Map<String, dynamic>
+            ? json['assignee'] as Map<String, dynamic>
+            : (json['assignedTo'] is Map<String, dynamic>
+                ? json['assignedTo'] as Map<String, dynamic>
+                : (json['assigned_to'] is Map<String, dynamic>
+                    ? json['assigned_to'] as Map<String, dynamic>
+                    : null));
+
+    final resolvedAssignerName = _pickNonEmpty([
+      json['assigned_by_name'],
+      json['assignedByName'],
+      json['creator_name'],
+      json['creatorName'],
+      json['created_by_name'],
+      json['createdByName'],
+      assignedByMap?['full_name'],
+      assignedByMap?['fullName'],
+      assignedByMap?['name'],
+      if (json['assignedBy'] is String) json['assignedBy'],
+      if (json['assigned_by'] is String) json['assigned_by'],
+    ]);
+
+    final resolvedAssignerRole = _pickNonEmpty([
+      json['assigned_by_role'],
+      json['assignedByRole'],
+      json['creator_role'],
+      json['creatorRole'],
+      json['created_by_role'],
+      json['createdByRole'],
+      assignedByMap?['role_name'],
+      assignedByMap?['roleName'],
+      assignedByMap?['role'],
+      assignedByMap?['designation'],
+      assignedByMap?['job_title'],
+    ]);
+
+    final resolvedAssigneeName = _pickNonEmpty([
+      json['assigned_to_name'],
+      json['assignedToName'],
+      json['assignee_name'],
+      json['assigneeName'],
+      assigneeMap?['full_name'],
+      assigneeMap?['fullName'],
+      assigneeMap?['name'],
+      if (json['assignee'] is String) json['assignee'],
+      if (json['assignedTo'] is String) json['assignedTo'],
+    ]);
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
 
     return TaskItem(
       id: (json['id'] ?? json['task_id'] ?? '').toString(),
@@ -131,6 +223,7 @@ class TaskItem {
           json['deadline_timestamp']?.toString(),
       blockedReason:
           json['blockedReason']?.toString() ?? json['blocked_reason']?.toString(),
+<<<<<<< HEAD
       assignedBy: (json['assignedByName'] ??
               json['assigned_by_name'] ??
               json['assignedBy'] ??
@@ -153,6 +246,11 @@ class TaskItem {
               '')
           .toString(),
       verifiedAt: json['verifiedAt']?.toString() ?? json['verified_at']?.toString(),
+=======
+      assignedByName: resolvedAssignerName,
+      assignedByRole: resolvedAssignerRole,
+      assigneeName: resolvedAssigneeName,
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
       comments: parsedComments,
     );
   }
@@ -169,11 +267,17 @@ class TaskItem {
         'dueDate': dueDate,
         'deadlineTimestamp': deadlineTimestamp,
         'blockedReason': blockedReason,
+<<<<<<< HEAD
         'assignedBy': assignedBy,
         'assignedTo': assignedTo,
         'isVerified': isVerified,
         'verifiedBy': verifiedBy,
         'verifiedAt': verifiedAt,
+=======
+        'assignedByName': assignedByName,
+        'assignedByRole': assignedByRole,
+        'assigneeName': assigneeName,
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
         'comments': comments.map((c) => c.toJson()).toList(),
       };
 
@@ -190,11 +294,17 @@ class TaskItem {
     String? deadlineTimestamp,
     String? blockedReason,
     bool clearBlockedReason = false,
+<<<<<<< HEAD
     String? assignedBy,
     String? assignedTo,
     bool? isVerified,
     String? verifiedBy,
     String? verifiedAt,
+=======
+    String? assignedByName,
+    String? assignedByRole,
+    String? assigneeName,
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
     List<TaskComment>? comments,
   }) {
     return TaskItem(
@@ -210,11 +320,17 @@ class TaskItem {
       deadlineTimestamp: deadlineTimestamp ?? this.deadlineTimestamp,
       blockedReason:
           clearBlockedReason ? null : (blockedReason ?? this.blockedReason),
+<<<<<<< HEAD
       assignedBy: assignedBy ?? this.assignedBy,
       assignedTo: assignedTo ?? this.assignedTo,
       isVerified: isVerified ?? this.isVerified,
       verifiedBy: verifiedBy ?? this.verifiedBy,
       verifiedAt: verifiedAt ?? this.verifiedAt,
+=======
+      assignedByName: assignedByName ?? this.assignedByName,
+      assignedByRole: assignedByRole ?? this.assignedByRole,
+      assigneeName: assigneeName ?? this.assigneeName,
+>>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
       comments: comments ?? this.comments,
     );
   }
