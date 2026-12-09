@@ -271,8 +271,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   Uint8List? _customAvatarBytes;
   String? _customAvatarPath;
 
-  int _unreadAnnouncements = 0;
-  int _totalAnnouncements = 0; 
+  int _unreadAnnouncements = 0; 
 
   // Admin Corporate Switch Tracker State Variable
   bool _isCameraRequiredByAdmin = true;
@@ -766,18 +765,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         }
       }
 
-      int totalAnnouncements = _totalAnnouncements;
-      if (annRes.statusCode >= 200 && annRes.statusCode < 300) {
-        final decoded = _decodeJsonSafe(annRes.body);
-        if (decoded is List) {
-          totalAnnouncements = decoded.length;
-        } else if (decoded is Map<String, dynamic>) {
-          final list = decoded['announcements'] ?? decoded['data'] ?? decoded['items'];
-          if (list is List) totalAnnouncements = list.length;
-        }
-      }
-
-      final int lastSeen = prefs.getInt('seen_announcements') ?? 0;
+      final int unreadCount = await NotificationCenterService.getUnreadCount();
+      if (!mounted) return;
 
       setState(() {
         _employeeName = resolvedName;
@@ -791,9 +780,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                 resolvedMode)
             .toString();
 
-        _totalAnnouncements = totalAnnouncements;
-        _unreadAnnouncements =
-            _totalAnnouncements > lastSeen ? _totalAnnouncements - lastSeen : 0;
+        _unreadAnnouncements = unreadCount;
 
         _attendanceDatabase[_todayKey] ??= <String, dynamic>{};
         final todayMap = _attendanceDatabase[_todayKey] as Map<String, dynamic>;
@@ -1764,9 +1751,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                                   MaterialPageRoute(builder: (context) => const AnnouncementsScreen()),
                                 );
                                 if (mounted) {
-                                  setState(() => _unreadAnnouncements = 0); 
-                                  final prefs = await SharedPreferences.getInstance();
-                                  await prefs.setInt('seen_announcements', _totalAnnouncements);
+                                  setState(() => _unreadAnnouncements = 0);
                                 }
                               },
                               icon: Stack(
@@ -2483,7 +2468,6 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
   bool _isFaceDetected = false;
   bool _cameraInitialized = false;
   bool _isProcessingFrame = false;
-  int _detectionAttempts = 0;
   Timer? _timeoutTimer;
 
   late AnimationController _checkAnimController;
@@ -2575,7 +2559,6 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
     if (_isFaceDetected || _isProcessingFrame || !mounted) return;
     
     _isProcessingFrame = true;
-    _detectionAttempts++;
 
     try {
       final sensorOrientation = _cameraController!.description.sensorOrientation;
@@ -2774,7 +2757,6 @@ class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateM
                       setState(() => _scanStatus = 0);
                       _isFaceDetected = false;
                       _isProcessingFrame = false;
-                      _detectionAttempts = 0;
                       _checkAnimController.reset();
                       if (isDevMode) {
                         _simulateDevModeScan();
