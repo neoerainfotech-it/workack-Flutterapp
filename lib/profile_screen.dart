@@ -494,6 +494,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               await prefs.remove(ApiConstants.tokenKey);
               await prefs.remove('token');
               await prefs.remove('auth_token');
+              await prefs.remove('access_token');
               if (!mounted) return;
               Navigator.of(context).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),

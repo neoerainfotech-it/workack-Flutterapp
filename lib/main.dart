@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'api_constants.dart';
 import 'constants.dart';
 import 'splash_screen.dart';
 
@@ -16,7 +17,14 @@ void main() async {
 
   final prefs = await SharedPreferences.getInstance();
   final bool onboardingCompleted = prefs.getBool('onboardingCompleted') ?? false;
-  final bool isLoggedIn = prefs.getBool('isLoggedIn') ?? false;
+  final bool isLoggedInFlag = prefs.getBool('isLoggedIn') ?? false;
+  final String savedToken = (prefs.getString(ApiConstants.tokenKey) ??
+          prefs.getString('token') ??
+          prefs.getString('auth_token') ??
+          prefs.getString('access_token') ??
+          '')
+      .trim();
+  final bool isLoggedIn = isLoggedInFlag && savedToken.isNotEmpty;
 
   runApp(AttendanceApp(
     onboardingCompleted: onboardingCompleted, 

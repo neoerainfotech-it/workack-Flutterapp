@@ -56,7 +56,7 @@ class _SplashScreenState extends State<SplashScreen>
           ? (widget.isLoggedIn ? const PermissionScreen() : const LoginScreen())
           : const OnboardingScreen();
 
-      Navigator.of(context).pushReplacement(
+      Navigator.of(context).pushAndRemoveUntil(
         PageRouteBuilder(
           pageBuilder: (context, animation, secondaryAnimation) => nextScreen,
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
@@ -64,6 +64,7 @@ class _SplashScreenState extends State<SplashScreen>
           },
           transitionDuration: const Duration(milliseconds: 500),
         ),
+        (route) => false,
       );
     });
   }

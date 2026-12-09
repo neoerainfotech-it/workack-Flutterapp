@@ -141,6 +141,7 @@ enum AttendanceSessionState {
       case 'WORKING':
       case 'CHECKED_IN':
         return AttendanceSessionState.working;
+      case 'BREAK':
       case 'ON_BREAK':
         return AttendanceSessionState.onBreak;
       case 'COMPLETED':

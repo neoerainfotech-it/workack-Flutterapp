@@ -1,4 +1,5 @@
 import 'package:http/http.dart' as http;
+import 'dart:async';
 import 'dart:convert';
 import 'api_constants.dart'; 
 import 'package:flutter/material.dart';
@@ -152,6 +153,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   // =====================================================================
   Future<void> _handleLogin({bool isBiometricLogin = false}) async {
     if (_formKey.currentState!.validate() || isBiometricLogin) {
+      FocusScope.of(context).unfocus();
       setState(() => _isLoading = true);
       
       try {
@@ -184,32 +186,53 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
         if (response.statusCode >= 200 &&
             response.statusCode < 300 &&
             responseData != null &&
-            responseData['success'] == true) {
-          final token = responseData['token']?.toString() ?? '';
-          final rawUser = responseData['user'];
+            (responseData['success'] == true ||
+                responseData['status'] == 'success')) {
+          final dynamic dataBlock = responseData['data'];
+          final token = (responseData['token'] ??
+                  (dataBlock is Map ? dataBlock['token'] : null) ??
+                  '')
+              .toString()
+              .trim();
+          final rawUser = responseData['user'] ??
+              (dataBlock is Map ? (dataBlock['user'] ?? dataBlock) : null);
           final Map<String, dynamic> user = rawUser is Map<String, dynamic>
               ? rawUser
               : <String, dynamic>{};
+
+          if (token.isEmpty) {
+            _showErrorSnackBar(
+              'Authentication token missing from server response.',
+            );
+            return;
+          }
 
           // Save local application preferences baseline
           final prefs = await SharedPreferences.getInstance();
           await prefs.setBool('isLoggedIn', true);
           await prefs.setString(ApiConstants.tokenKey, token);
+          await prefs.setString('token', token);
+          await prefs.setString('auth_token', token);
+          await prefs.setString('access_token', token);
           await prefs.setString('user_id', user['id']?.toString() ?? '');
           await prefs.setString(
             'emp_id',
-            user['employeeId']?.toString() ?? user['id']?.toString() ?? '',
+            user['employeeId']?.toString() ??
+                user['empId']?.toString() ??
+                user['id']?.toString() ??
+                '',
           );
-          await prefs.setString('full_name', user['name']?.toString() ?? '');
+          await prefs.setString(
+            'full_name',
+            (user['name'] ?? user['fullName'] ?? '').toString(),
+          );
           await prefs.setString(
             'company_id',
-            user['companyId']?.toString() ?? '',
+            (user['companyId'] ?? user['company_id'] ?? '').toString(),
           );
           await prefs.setString(
             'role_name',
-            user['roleName']?.toString() ??
-                user['role']?.toString() ??
-                'Employee',
+            (user['roleName'] ?? user['role'] ?? 'Employee').toString(),
           );
 
           // Biometric initialization choice sequence
@@ -246,9 +269,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
 
           if (!mounted) return;
           // 🟢 REDIRECT ROUTE CHANGE: Send users to the beautifully isolated Permission Screen first
-          Navigator.pushReplacement(
-            context,
+          Navigator.of(context).pushAndRemoveUntil(
             MaterialPageRoute(builder: (_) => const PermissionScreen()),
+            (route) => false,
           );
         } else if (response.statusCode == 401 || response.statusCode == 403) {
           final serverMessage = responseData?['message']?.toString().trim();
@@ -265,6 +288,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                 : 'Server error: ${response.statusCode}',
           );
         }
+      } on TimeoutException {
+        if (!mounted) return;
+        _showErrorSnackBar('Connection timed out. Please try again.');
       } catch (e) {
         if (!mounted) return;
         _showErrorSnackBar('Network error. Please check your connection.');
@@ -392,6 +418,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                           TextFormField(
                                             controller: _emailController,
                                             keyboardType: TextInputType.emailAddress,
+                                            textInputAction: TextInputAction.next,
                                             style: GoogleFonts.inter(fontWeight: FontWeight.w500),
                                             validator: (value) {
                                               if (value == null || value.isEmpty) return 'Please enter your email';
@@ -409,6 +436,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                           TextFormField(
                                             controller: _passwordController,
                                             obscureText: !_isPasswordVisible,
+                                            textInputAction: TextInputAction.done,
+                                            onFieldSubmitted: (_) {
+                                              if (!_isLoading) _handleLogin();
+                                            },
                                             style: GoogleFonts.inter(fontWeight: FontWeight.w500),
                                             validator: (value) {
                                               if (value == null || value.isEmpty) return 'Please enter your password';

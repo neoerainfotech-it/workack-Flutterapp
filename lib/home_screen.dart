@@ -51,19 +51,22 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: kMilkWhite,
       body: IndexedStack(index: _bottomNavIndex, children: _screens),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'floating_chat_btn',
-        tooltip: 'Team Chat',
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (context) => const ChatScreen()),
-          );
-        },
-        backgroundColor: kPrimaryGreen,
-        elevation: 6,
-        shape: const CircleBorder(),
-        child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 24),
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: _bottomNavIndex == 0 ? 104 : 8),
+        child: FloatingActionButton(
+          heroTag: 'floating_chat_btn',
+          tooltip: 'Team Chat',
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const ChatScreen()),
+            );
+          },
+          backgroundColor: kPrimaryGreen,
+          elevation: 6,
+          shape: const CircleBorder(),
+          child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 24),
+        ),
       ),
       bottomNavigationBar: SafeArea(
         top: false,
@@ -624,30 +627,80 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             todayMap['workState'] == WorkState.onBreak.index &&
             todayMap['breakStartTime'] != null;
 
+        final dynamic checkInRaw =
+            parsedToday['checkInTime'] ?? parsedToday['check_in_time'];
+        final dynamic checkOutRaw =
+            parsedToday['checkOutTime'] ?? parsedToday['check_out_time'];
+        final bool hasCheckIn = parsedToday['checkedIn'] == true ||
+            (checkInRaw != null && checkInRaw.toString().trim().isNotEmpty);
+        final bool hasCheckOut = parsedToday['checkedOut'] == true ||
+            (checkOutRaw != null && checkOutRaw.toString().trim().isNotEmpty);
+
+        final dynamic activeBreak = parsedToday['activeBreak'] ??
+            parsedToday['currentBreak'] ??
+            parsedToday['break'];
+        final Map<String, dynamic>? activeBreakMap =
+            activeBreak is Map<String, dynamic> ? activeBreak : null;
+        final bool hasOpenBreakObject = activeBreakMap != null &&
+            (activeBreakMap['endTime'] ?? activeBreakMap['end_time']) == null;
+
         final rawState = (parsedToday['state'] ?? parsedToday['status'] ?? '')
             .toString()
-            .toUpperCase();
-        if (rawState == 'COMPLETED' || rawState == 'CHECKED OUT' || rawState == 'CHECKED_OUT') {
+            .toUpperCase()
+            .trim();
+        final bool isServerOnBreak = parsedToday['onBreak'] == true ||
+            rawState == 'BREAK' ||
+            rawState == 'ON_BREAK' ||
+            rawState == 'ON BREAK' ||
+            hasOpenBreakObject;
+
+        if (hasCheckOut ||
+            rawState == 'COMPLETED' ||
+            rawState == 'CHECKED OUT' ||
+            rawState == 'CHECKED_OUT') {
           todayMap['workState'] = WorkState.checkedOut.index;
           todayMap['breakStartTime'] = null;
-        } else if (rawState == 'ON_BREAK' || rawState == 'ON BREAK') {
+          todayMap['currentBreakType'] = null;
+        } else if (isServerOnBreak) {
           todayMap['workState'] = WorkState.onBreak.index;
-          todayMap['breakStartTime'] ??=
-              (parsedToday['breakStartTime'] ?? parsedToday['break_start_time'])?.toString() ??
-                  DateTime.now().toIso8601String();
-        } else if (rawState == 'WORKING' || rawState == 'CHECKED IN' || rawState == 'CHECKED_IN') {
-          if (!isLocallyOnBreak) {
+          todayMap['breakStartTime'] ??= (activeBreakMap?['startTime'] ??
+                      activeBreakMap?['start_time'] ??
+                      parsedToday['breakStartTime'] ??
+                      parsedToday['break_start_time'])
+                  ?.toString() ??
+              DateTime.now().toIso8601String();
+          final resolvedBreakType = (activeBreakMap?['breakType'] ??
+                  activeBreakMap?['reason'] ??
+                  parsedToday['breakType'] ??
+                  parsedToday['break_type'])
+              ?.toString();
+          if (resolvedBreakType != null && resolvedBreakType.isNotEmpty) {
+            todayMap['currentBreakType'] = resolvedBreakType;
+          }
+        } else if (hasCheckIn ||
+            rawState == 'WORKING' ||
+            rawState == 'CHECKED IN' ||
+            rawState == 'CHECKED_IN' ||
+            rawState == 'PRESENT') {
+          if (parsedToday['onBreak'] == false ||
+              rawState == 'WORKING' ||
+              !isLocallyOnBreak) {
             todayMap['workState'] = WorkState.checkedIn.index;
             todayMap['breakStartTime'] = null;
+            todayMap['currentBreakType'] = null;
           }
         } else if (todayRes.statusCode >= 200 && todayRes.statusCode < 300) {
           if (!isLocallyOnBreak) {
             todayMap['workState'] = WorkState.initial.index;
+            todayMap['checkInTime'] = null;
+            todayMap['checkOutTime'] = null;
           }
         }
 
-        final rawBreakSecs = parsedToday['totalBreakSeconds'] ?? parsedToday['total_break_seconds'];
-        final rawBreakMins = parsedToday['breakMinutes'] ?? parsedToday['break_minutes'];
+        final rawBreakSecs =
+            parsedToday['totalBreakSeconds'] ?? parsedToday['total_break_seconds'];
+        final rawBreakMins =
+            parsedToday['breakMinutes'] ?? parsedToday['break_minutes'];
         final int serverBreak = rawBreakMins != null
             ? (int.tryParse(rawBreakMins.toString()) ?? 0)
             : (rawBreakSecs is num ? (rawBreakSecs.toInt() ~/ 60) : 0);
@@ -656,10 +709,12 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           todayMap['breakMinutes'] = serverBreak;
         }
 
-        final checkIn = parsedToday['checkInTime'] ?? parsedToday['check_in_time'];
-        final checkOut = parsedToday['checkOutTime'] ?? parsedToday['check_out_time'];
-        if (checkIn != null) todayMap['checkInTime'] = checkIn;
-        if (checkOut != null) todayMap['checkOutTime'] = checkOut;
+        if (checkInRaw != null && checkInRaw.toString().trim().isNotEmpty) {
+          todayMap['checkInTime'] = checkInRaw;
+        }
+        if (checkOutRaw != null && checkOutRaw.toString().trim().isNotEmpty) {
+          todayMap['checkOutTime'] = checkOutRaw;
+        }
       });
       _saveState();
     } catch (e) {
@@ -894,31 +949,152 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     });
   }
 
+  Future<String?> _showBreakReasonSheet() {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 18),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Text(
+                  'Choose your break reason',
+                  style: GoogleFonts.inter(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: kTextDark,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Select a category to pause your active work session timer',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: kTextMuted,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                _buildBreakOptionCard(
+                  sheetContext: sheetContext,
+                  title: 'Tea / Coffee',
+                  subtitle: 'Short recharge',
+                  icon: Icons.local_cafe_rounded,
+                  accentColor: const Color(0xFFD97706),
+                  bgColor: const Color(0xFFFFFBEB),
+                  borderColor: const Color(0xFFFDE68A),
+                ),
+                const SizedBox(height: 12),
+                _buildBreakOptionCard(
+                  sheetContext: sheetContext,
+                  title: 'Lunch',
+                  subtitle: 'Meal break',
+                  icon: Icons.restaurant_rounded,
+                  accentColor: kPrimaryGreen,
+                  bgColor: const Color(0xFFECFDF5),
+                  borderColor: const Color(0xFFA7F3D0),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBreakOptionCard({
+    required BuildContext sheetContext,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color accentColor,
+    required Color bgColor,
+    required Color borderColor,
+  }) {
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => Navigator.of(sheetContext).pop(title),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: borderColor),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, color: accentColor, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: kTextDark,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: kTextMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.arrow_forward_ios_rounded, size: 16, color: accentColor),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _handleBreakToggle() async {
     var data = _getViewedData();
     int currentState = data['workState'] as int? ?? 0;
-    
+
     if (currentState == WorkState.checkedIn.index) {
-      String? selectedBreakType = await showDialog<String>(
-        context: context,
-        builder: (BuildContext context) {
-          return AlertDialog(
-            title: Text("Select Break Type", style: GoogleFonts.inter(fontWeight: FontWeight.bold)),
-            content: const Text("What type of break are you taking?"),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, "Tea Break"),
-                child: const Text("Tea Break", style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, "Lunch Break"),
-                child: const Text("Lunch Break", style: TextStyle(color: kPrimaryGreen, fontWeight: FontWeight.bold)),
-              ),
-            ],
-          );
-        },
-      );
+      final String? selectedBreakType = await _showBreakReasonSheet();
 
       if (selectedBreakType != null) {
         final nowIso = DateTime.now().toIso8601String();
@@ -927,19 +1103,25 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           _updateTodayData('breakStartTime', nowIso);
           _updateTodayData('currentBreakType', selectedBreakType);
         });
-        
+
         _showInlineStatus("Started $selectedBreakType");
-        await _syncAttendanceWithServer('start_break', nowIso, breakType: selectedBreakType);
+        await _syncAttendanceWithServer(
+          'start_break',
+          nowIso,
+          breakType: selectedBreakType,
+        );
       }
     } else if (currentState == WorkState.onBreak.index) {
       final nowIso = DateTime.now().toIso8601String();
-      String breakType = data['currentBreakType'] ?? 'Break';
+      String breakType = data['currentBreakType']?.toString() ?? 'Break';
       int updatedBreakMins = data['breakMinutes'] as int? ?? 0;
 
       if (data['breakStartTime'] != null) {
-        final parsedBreakStart = DateTime.tryParse(data['breakStartTime'].toString());
+        final parsedBreakStart =
+            DateTime.tryParse(data['breakStartTime'].toString());
         if (parsedBreakStart != null) {
-          final addedSecs = DateTime.now().difference(parsedBreakStart).inSeconds;
+          final addedSecs =
+              DateTime.now().difference(parsedBreakStart).inSeconds;
           final addedMins = addedSecs > 0 ? ((addedSecs / 60).ceil()) : 0;
           updatedBreakMins += addedMins;
         }
@@ -1023,7 +1205,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         content: Text(message, style: GoogleFonts.inter(fontWeight: FontWeight.bold), textAlign: TextAlign.center),
         backgroundColor: kTextDark.withValues(alpha: 0.85),
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.only(bottom: 80, left: 50, right: 50),
+        margin: const EdgeInsets.only(bottom: 120, left: 40, right: 40),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
         duration: const Duration(seconds: 2),
       ),
@@ -1119,14 +1301,16 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     String currentMonth = "${monthNames[_recentDays[_selectedDateIndex].month - 1]} ${_recentDays[_selectedDateIndex].year}";
 
     return SafeArea(
-      child: Stack(
+      bottom: false,
+      child: Column(
         children: [
-          CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.only(left: 20.0, right: 20.0, top: 16.0),
-                sliver: SliverList( 
-                  delegate: SliverChildListDelegate([
+          Expanded(
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.only(left: 20.0, right: 20.0, top: 16.0),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -1304,38 +1488,121 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                     ),
                     const SizedBox(height: 20),
                     _buildWfhEntryCard(),
-                    if (isViewingToday && displayedState != WorkState.checkedOut) ...[
-                      const SizedBox(height: 20),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.05),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: _buildActionPanel(displayedState),
-                      ),
-                    ],
-                    const SizedBox(height: 96),
+                    const SizedBox(height: 100),
                   ]),
                 ),
               ),
             ],
+            ),
           ),
+          if (isViewingToday)
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+              decoration: BoxDecoration(
+                color: kMilkWhite.withValues(alpha: 0.96),
+                border: Border(
+                  top: BorderSide(color: Colors.black.withValues(alpha: 0.05)),
+                ),
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: _buildActionPanel(displayedState, currentData),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildActionPanel(WorkState currentState) {
-    if (currentState == WorkState.initial) {
+  Widget _buildActionPanel(
+    WorkState currentState,
+    Map<String, dynamic> currentData,
+  ) {
+    final bool hasCheckOut = currentData['checkOutTime'] != null &&
+        currentData['checkOutTime'].toString().trim().isNotEmpty;
+    final bool hasCheckIn = currentData['checkInTime'] != null &&
+        currentData['checkInTime'].toString().trim().isNotEmpty;
+
+    // State 4: Shift Completed
+    if (currentState == WorkState.checkedOut || hasCheckOut) {
+      final checkInStr = _formatTime(currentData['checkInTime']?.toString());
+      final checkOutStr = _formatTime(currentData['checkOutTime']?.toString());
+      return Container(
+        key: const ValueKey('completed'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFECFDF5),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: const Color(0xFFA7F3D0)),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              color: kPrimaryGreen,
+              size: 24,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Shift Completed',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF065F46),
+                    ),
+                  ),
+                  Text(
+                    checkInStr != '--:--' && checkOutStr != '--:--'
+                        ? '$checkInStr → $checkOutStr'
+                        : 'Checked out for today',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: kPrimaryGreen,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: kPrimaryGreen,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                'Done',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // State 1: Not Checked In yet
+    if (currentState == WorkState.initial && !hasCheckIn) {
       return LayoutBuilder(
         key: const ValueKey('swipe'),
         builder: (context, constraints) {
@@ -1397,41 +1664,139 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           );
         }
       );
-    } else {
-      bool isOnBreak = currentState == WorkState.onBreak;
-      return Row(
-        key: const ValueKey('actions'),
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: _handleBreakToggle,
-              icon: Icon(isOnBreak ? Icons.timer_rounded : Icons.coffee_rounded, color: isOnBreak ? Colors.blue : Colors.orange),
-              label: Text(isOnBreak ? "End Break" : "Take Break", style: const TextStyle(color: kTextDark)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                side: BorderSide(color: Colors.black.withValues(alpha: 0.1)), 
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                backgroundColor: Colors.white,
+    }
+
+    // State 3: Currently On Break
+    if (currentState == WorkState.onBreak) {
+      final breakLabel = currentData['currentBreakType']?.toString().trim();
+      final breakMins = _calculateTotalBreak(currentData);
+      return Container(
+        key: const ValueKey('on_break'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFD97706).withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.coffee_rounded,
+                color: Color(0xFFD97706),
+                size: 18,
               ),
             ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: ElevatedButton.icon(
-              onPressed: isOnBreak ? null : _promptCheckOut, 
-              icon: const Icon(Icons.logout_rounded, color: Colors.white),
-              label: const Text("Check Out", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    (breakLabel != null && breakLabel.isNotEmpty)
+                        ? 'On Break • $breakLabel'
+                        : 'On Break',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF92400E),
+                    ),
+                  ),
+                  Text(
+                    'Timer paused • ${breakMins}m break',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFFB45309),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _isActionLocked ? null : _handleBreakToggle,
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: Text(
+                'Resume Work',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.redAccent,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                backgroundColor: kPrimaryGreen,
+                foregroundColor: Colors.white,
                 elevation: 0,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
+
+    // State 2: Checked In & Working
+    return Row(
+      key: const ValueKey('actions'),
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: _isActionLocked ? null : _handleBreakToggle,
+            icon: const Icon(Icons.coffee_rounded, color: Color(0xFFD97706)),
+            label: Text(
+              'Take Break',
+              style: GoogleFonts.inter(
+                color: kTextDark,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              side: BorderSide(color: Colors.black.withValues(alpha: 0.1)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              backgroundColor: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: ElevatedButton.icon(
+            onPressed: _isActionLocked ? null : _promptCheckOut,
+            icon: const Icon(Icons.logout_rounded, color: Colors.white),
+            label: Text(
+              'Check Out',
+              style: GoogleFonts.inter(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              elevation: 0,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildWfhEntryCard() {
@@ -1597,8 +1962,10 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           break;
         case 'start_break':
           uri = Uri.parse('${ApiConstants.attendance}/break/start');
+          final reason = breakType ?? 'Tea / Coffee';
           requestBody = {
-            'breakType': breakType ?? 'Break',
+            'breakType': reason,
+            'reason': reason,
           };
           break;
         case 'end_break':
