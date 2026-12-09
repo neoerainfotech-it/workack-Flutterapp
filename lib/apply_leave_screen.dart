@@ -99,12 +99,26 @@ class LeaveRequestModel {
   });
 
   factory LeaveRequestModel.fromJson(Map<String, dynamic> json) {
-    final rawStart = (json['startDateRaw'] ?? json['start_date'] ?? json['startDate'] ?? '').toString();
-    final rawEnd = (json['endDateRaw'] ?? json['end_date'] ?? json['endDate'] ?? '').toString();
+    final rawStart = (json['startDateRaw'] ??
+            json['startDate'] ??
+            json['start_date'] ??
+            json['fromDate'] ??
+            json['from_date'] ??
+            '')
+        .toString();
+    final rawEnd = (json['endDateRaw'] ??
+            json['endDate'] ??
+            json['end_date'] ??
+            json['toDate'] ??
+            json['to_date'] ??
+            '')
+        .toString();
     final parsedStart = DateTime.tryParse(rawStart);
     final parsedEnd = DateTime.tryParse(rawEnd);
 
-    final days = int.tryParse((json['total_days'] ?? json['days'] ?? 0).toString()) ??
+    final days = int.tryParse(
+            (json['totalDays'] ?? json['total_days'] ?? json['days'] ?? '')
+                .toString()) ??
         ((parsedStart != null && parsedEnd != null)
             ? math.max(1, parsedEnd.difference(parsedStart).inDays + 1)
             : 1);
@@ -286,6 +300,28 @@ class HttpLeaveRepository implements LeaveRepository {
     return true;
   }
 
+  dynamic _unwrapLeavePayload(dynamic decoded) {
+    dynamic current = decoded;
+    for (int i = 0; i < 4; i++) {
+      if (current is Map<String, dynamic>) {
+        if (current['policies'] != null) {
+          current = current['policies'];
+        } else if (current['balances'] != null) {
+          current = current['balances'];
+        } else if (current['types'] != null) {
+          current = current['types'];
+        } else if (current['data'] != null) {
+          current = current['data'];
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    return current;
+  }
+
   List<String> _parseLeaveTypesPayload(dynamic decoded) {
     final types = <String>[];
     void addUnique(String value) {
@@ -295,14 +331,7 @@ class HttpLeaveRepository implements LeaveRepository {
       }
     }
 
-    dynamic raw = decoded;
-    if (decoded is Map<String, dynamic>) {
-      raw = decoded['policies'] ??
-          decoded['balances'] ??
-          decoded['types'] ??
-          decoded['data'] ??
-          decoded;
-    }
+    final raw = _unwrapLeavePayload(decoded);
 
     if (raw is List) {
       for (final item in raw.whereType<Map<String, dynamic>>()) {
@@ -365,13 +394,7 @@ class HttpLeaveRepository implements LeaveRepository {
   List<LeaveBalance> _parseBalancesPayload(dynamic decoded) {
     final List<LeaveBalance> balances = [];
 
-    dynamic rawBalances = decoded;
-    if (decoded is Map<String, dynamic>) {
-      rawBalances = decoded['balances'] ??
-          decoded['policies'] ??
-          decoded['data'] ??
-          decoded;
-    }
+    final rawBalances = _unwrapLeavePayload(decoded);
 
     if (rawBalances is List) {
       for (final item in rawBalances.whereType<Map<String, dynamic>>()) {
@@ -410,6 +433,7 @@ class HttpLeaveRepository implements LeaveRepository {
     } else if (rawBalances is Map<String, dynamic>) {
       rawBalances.forEach((type, raw) {
         if (raw is Map<String, dynamic>) {
+          if (!_isActivePolicy(raw)) return;
           final total =
               int.tryParse((raw['total'] ?? raw['allocated'] ?? 0).toString()) ??
                   0;
@@ -432,6 +456,25 @@ class HttpLeaveRepository implements LeaveRepository {
     return balances;
   }
 
+  List<dynamic> _extractRequestsList(dynamic decoded) {
+    dynamic current = decoded;
+    for (int i = 0; i < 4; i++) {
+      if (current is List) return current;
+      if (current is Map<String, dynamic>) {
+        final next = current['leaves'] ??
+            current['requests'] ??
+            current['history'] ??
+            current['records'] ??
+            current['data'];
+        if (next == null) break;
+        current = next;
+      } else {
+        break;
+      }
+    }
+    return current is List ? current : const [];
+  }
+
   @override
   Future<LeaveDashboardData> getMyLeaves() async {
     final auth = await _readAuth();
@@ -442,16 +485,9 @@ class HttpLeaveRepository implements LeaveRepository {
         .timeout(const Duration(seconds: 20));
 
     final historyJson = _decodeBody(historyRes, 'loading leaves');
-    final rawList = historyJson is List
-        ? historyJson
-        : (historyJson is Map<String, dynamic>
-            ? (historyJson['leaves'] ??
-                historyJson['requests'] ??
-                historyJson['data'] ??
-                const [])
-            : const []);
+    final rawList = _extractRequestsList(historyJson);
 
-    final requests = (rawList is List ? rawList : const [])
+    final requests = rawList
         .whereType<Map<String, dynamic>>()
         .map(LeaveRequestModel.fromJson)
         .toList()

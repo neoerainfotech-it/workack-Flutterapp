@@ -90,10 +90,13 @@ class WfhApiService {
         .timeout(_timeout);
 
     final decoded = _decodeBody(response, 'Failed to load WFH data');
-    final Map<String, dynamic> root =
+    Map<String, dynamic> root =
         decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+    if (root['data'] is Map<String, dynamic>) {
+      root = root['data'] as Map<String, dynamic>;
+    }
 
-    final rawReqs = root['requests'] ?? root['data'] ?? [];
+    final rawReqs = root['requests'] ?? root['wfhRequests'] ?? root['data'] ?? [];
     final requests = rawReqs is List
         ? rawReqs
             .whereType<Map<String, dynamic>>()
@@ -122,6 +125,85 @@ class WfhApiService {
     );
   }
 
+  /// Fetches date ranges of APPROVED leaves (Rejected / Cancelled leaves do NOT block WFH).
+  static Future<List<({DateTime start, DateTime end})>> getApprovedLeaveRanges() async {
+    try {
+      final headers = await _buildHeaders();
+      final response = await http
+          .get(Uri.parse('${ApiConstants.leaves}/my'), headers: headers)
+          .timeout(_timeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return const [];
+      }
+      final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+      if (clean.isEmpty) return const [];
+      dynamic current = jsonDecode(clean);
+      for (int i = 0; i < 4; i++) {
+        if (current is List) break;
+        if (current is Map<String, dynamic>) {
+          final next = current['leaves'] ??
+              current['requests'] ??
+              current['history'] ??
+              current['records'] ??
+              current['data'];
+          if (next == null) break;
+          current = next;
+        } else {
+          break;
+        }
+      }
+      if (current is! List) return const [];
+
+      final ranges = <({DateTime start, DateTime end})>[];
+      for (final item in current.whereType<Map<String, dynamic>>()) {
+        final status = (item['status'] ?? '').toString().trim().toLowerCase();
+        if (status != 'approved') continue;
+
+        final rawStart = (item['startDateRaw'] ??
+                item['startDate'] ??
+                item['start_date'] ??
+                item['fromDate'] ??
+                item['from_date'] ??
+                '')
+            .toString();
+        final rawEnd = (item['endDateRaw'] ??
+                item['endDate'] ??
+                item['end_date'] ??
+                item['toDate'] ??
+                item['to_date'] ??
+                rawStart)
+            .toString();
+
+        final s = DateTime.tryParse(rawStart);
+        final e = DateTime.tryParse(rawEnd) ?? s;
+        if (s != null && e != null) {
+          ranges.add((
+            start: DateTime(s.year, s.month, s.day),
+            end: DateTime(e.year, e.month, e.day),
+          ));
+        }
+      }
+      return ranges;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static bool hasApprovedLeaveConflict(
+    DateTime start,
+    DateTime end,
+    List<({DateTime start, DateTime end})> approvedLeaves,
+  ) {
+    final s = DateTime(start.year, start.month, start.day);
+    final e = DateTime(end.year, end.month, end.day);
+    for (final leave in approvedLeaves) {
+      if (!e.isBefore(leave.start) && !s.isAfter(leave.end)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// POST ${ApiConstants.wfh}
   static Future<void> submitWfhRequest({
     required String startDate,
@@ -129,6 +211,17 @@ class WfhApiService {
     required String location,
     required String reason,
   }) async {
+    final s = DateTime.tryParse(startDate);
+    final e = DateTime.tryParse(endDate) ?? s;
+    if (s != null && e != null) {
+      final approvedLeaves = await getApprovedLeaveRanges();
+      if (hasApprovedLeaveConflict(s, e, approvedLeaves)) {
+        throw Exception(
+          'Work From Home is not allowed on dates with an Approved leave.',
+        );
+      }
+    }
+
     final headers = await _buildHeaders();
     final resolvedLocation =
         location.trim().isEmpty ? 'Home Office' : location.trim();

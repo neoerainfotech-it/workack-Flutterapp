@@ -825,6 +825,39 @@ class _ApplyWfhModalSheetState extends State<_ApplyWfhModalSheet> {
   DateTime _endDate = DateTime.now();
   bool _isSubmitting = false;
   String? _errorMessage;
+  List<({DateTime start, DateTime end})> _approvedLeaveRanges = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadApprovedLeaves();
+  }
+
+  bool get _hasLeaveConflict => WfhApiService.hasApprovedLeaveConflict(
+        _startDate,
+        _endDate,
+        _approvedLeaveRanges,
+      );
+
+  Future<void> _loadApprovedLeaves() async {
+    final ranges = await WfhApiService.getApprovedLeaveRanges();
+    if (!mounted) return;
+    setState(() {
+      _approvedLeaveRanges = ranges;
+      if (WfhApiService.hasApprovedLeaveConflict(_startDate, _endDate, ranges)) {
+        _errorMessage =
+            'Approved Leave on selected date(s). Work From Home is blocked and treated as Leave only.';
+      }
+    });
+  }
+
+  bool _isDateBlockedByLeave(DateTime day) {
+    final d = DateTime(day.year, day.month, day.day);
+    for (final r in _approvedLeaveRanges) {
+      if (!d.isBefore(r.start) && !d.isAfter(r.end)) return true;
+    }
+    return false;
+  }
 
   @override
   void dispose() {
@@ -842,11 +875,18 @@ class _ApplyWfhModalSheetState extends State<_ApplyWfhModalSheet> {
         ? DateTime(now.year, now.month, now.day)
         : DateTime(_startDate.year, _startDate.month, _startDate.day);
 
+    DateTime safeInitial = initial.isBefore(first) ? first : initial;
+    final last = DateTime(now.year + 1, 12, 31);
+    while (_isDateBlockedByLeave(safeInitial) && safeInitial.isBefore(last)) {
+      safeInitial = safeInitial.add(const Duration(days: 1));
+    }
+
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial.isBefore(first) ? first : initial,
+      initialDate: safeInitial,
       firstDate: first,
-      lastDate: DateTime(now.year + 1, 12, 31),
+      lastDate: last,
+      selectableDayPredicate: (day) => !_isDateBlockedByLeave(day),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -871,11 +911,29 @@ class _ApplyWfhModalSheetState extends State<_ApplyWfhModalSheet> {
       } else {
         _endDate = picked;
       }
+      if (_hasLeaveConflict) {
+        _errorMessage =
+            'Approved Leave on selected date(s). Work From Home is blocked and treated as Leave only.';
+      } else {
+        _errorMessage = null;
+      }
     });
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+
+    if (WfhApiService.hasApprovedLeaveConflict(
+      _startDate,
+      _endDate,
+      _approvedLeaveRanges,
+    )) {
+      setState(() {
+        _errorMessage =
+            'Work From Home is not accepted on dates with an Approved leave.';
+      });
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
@@ -1067,7 +1125,7 @@ class _ApplyWfhModalSheetState extends State<_ApplyWfhModalSheet> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: _isSubmitting ? null : _submit,
+                  onPressed: (_isSubmitting || _hasLeaveConflict) ? null : _submit,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: kPrimaryGreen,
                     foregroundColor: Colors.white,
