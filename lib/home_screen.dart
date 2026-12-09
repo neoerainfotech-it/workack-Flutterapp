@@ -38,32 +38,16 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _bottomNavIndex = 0;
 
-<<<<<<< HEAD
-=======
-  late final List<Widget> _screens;
-
-  @override
-  void initState() {
-    super.initState();
-    _screens = [
-      const AttendanceDashboard(),
-      const ApplyLeaveScreen(),
-      const TasksScreen(),
-      AttendanceScreen(
-        onUnauthorized: () => AuthSession.handleUnauthorized(context),
-      ),
-      const ProfileScreen(),
-    ];
-  }
-
->>>>>>> ee948e7f7f3fcf9aa3072f466bb322725372ceb2
   @override
   Widget build(BuildContext context) {
     final screens = [
       const AttendanceDashboard(),
       const ApplyLeaveScreen(),
       const TasksScreen(),
-      AttendanceScreen(isActiveTab: _bottomNavIndex == 3),
+      AttendanceScreen(
+        isActiveTab: _bottomNavIndex == 3,
+        onUnauthorized: () => AuthSession.handleUnauthorized(context),
+      ),
       const ProfileScreen(),
     ];
 
