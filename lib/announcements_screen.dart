@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'constants.dart';
 import 'api_constants.dart';
+import 'auth_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // --- DATA MODEL ---
@@ -82,18 +83,12 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String token = (prefs.getString(ApiConstants.tokenKey) ??
-              prefs.getString('token') ??
-              prefs.getString('auth_token') ??
-              '')
-          .trim();
+      final String? token = await AuthSession.getToken(prefs);
 
-      if (token.isEmpty) {
+      if (token == null) {
         if (!mounted) return;
-        setState(() {
-          _errorMessage = 'Session expired. Please log in again.';
-          _isLoading = false;
-        });
+        setState(() => _isLoading = false);
+        await AuthSession.handleUnauthorized(context);
         return;
       }
 
@@ -109,7 +104,21 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
       if (!mounted) return;
 
       final cleanBody = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-      final dynamic data = cleanBody.isNotEmpty ? json.decode(cleanBody) : null;
+      dynamic data;
+      if (cleanBody.isNotEmpty) {
+        try {
+          data = json.decode(cleanBody);
+        } catch (_) {}
+      }
+
+      if (response.statusCode == 401) {
+        setState(() => _isLoading = false);
+        final msg = data is Map
+            ? (data['message'] ?? data['error'])?.toString()
+            : null;
+        await AuthSession.handleUnauthorized(context, message: msg);
+        return;
+      }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final dynamic records = data is List

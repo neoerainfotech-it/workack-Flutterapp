@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'constants.dart';
 import 'api_constants.dart';
+import 'auth_session.dart';
 
 // --- DATA MODEL ---
 // --- DATA MODEL ---
@@ -76,17 +77,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String token = (prefs.getString(ApiConstants.tokenKey) ??
-              prefs.getString('token') ??
-              prefs.getString('auth_token') ??
-              '')
-          .trim();
+      final String? token = await AuthSession.getToken(prefs);
 
-      if (token.isEmpty) {
-        setState(() {
-          _errorMessage = "Session expired. Please log out and log back in.";
-          _isLoading = false;
-        });
+      if (token == null) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        await AuthSession.handleUnauthorized(context);
         return;
       }
 
@@ -100,9 +96,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
       if (!mounted) return;
 
+      if (response.statusCode == 401) {
+        setState(() => _isLoading = false);
+        await AuthSession.handleUnauthorized(context);
+        return;
+      }
+
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-        final data = clean.isNotEmpty ? json.decode(clean) : null;
+        dynamic data;
+        if (clean.isNotEmpty) {
+          try {
+            data = json.decode(clean);
+          } catch (_) {}
+        }
         final dynamic rawLogs = data is List
             ? data
             : (data is Map ? (data['records'] ?? data['data'] ?? const []) : const []);

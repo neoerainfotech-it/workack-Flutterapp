@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
+import 'auth_session.dart';
 import 'constants.dart';
 import 'task_api_service.dart';
 import 'task_model.dart';
@@ -56,6 +57,10 @@ class _TasksScreenState extends State<TasksScreen> {
         _tasks = fetched;
         _isLoading = false;
       });
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -854,6 +859,11 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
           backgroundColor: kPrimaryGreen,
         ),
       );
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      Navigator.of(context).pop();
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
@@ -914,6 +924,11 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
         _isPostingComment = false;
       });
       widget.onTaskUpdated(updated);
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _isPostingComment = false);
+      Navigator.of(context).pop();
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isPostingComment = false);
@@ -1384,6 +1399,10 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
       );
       if (!mounted) return;
       Navigator.of(context).pop(created);
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);

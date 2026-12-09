@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
+import 'auth_session.dart';
 import 'login_screen.dart';
 
 // =============================================================================
@@ -163,8 +164,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _readToken(SharedPreferences prefs) {
     final raw = prefs.getString(ApiConstants.tokenKey) ??
         prefs.getString('token') ??
-        prefs.getString('auth_token');
+        prefs.getString('auth_token') ??
+        prefs.getString('access_token');
     return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
+  }
+
+  dynamic _decodeJsonSafe(String body) {
+    final clean = body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    if (clean.isEmpty) return null;
+    try {
+      return json.decode(clean);
+    } catch (_) {
+      return null;
+    }
   }
 
   Map<String, String> _authHeaders(
@@ -191,10 +203,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       if (token == null) {
         if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _errorMsg = 'Session expired. Please log in again.';
-        });
+        setState(() => _isLoading = false);
+        await AuthSession.handleUnauthorized(context);
         return;
       }
 
@@ -204,8 +214,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       if (!mounted) return;
 
-      final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-      final dynamic decoded = clean.isNotEmpty ? json.decode(clean) : null;
+      final dynamic decoded = _decodeJsonSafe(response.body);
+      if (response.statusCode == 401) {
+        setState(() => _isLoading = false);
+        final msg = decoded is Map
+            ? (decoded['message'] ?? decoded['error'])?.toString()
+            : null;
+        await AuthSession.handleUnauthorized(context, message: msg);
+        return;
+      }
 
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
@@ -312,7 +329,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final prefs = await SharedPreferences.getInstance();
     final String? token = _readToken(prefs);
     if (token == null) {
-      throw Exception('Session expired. Please log in again.');
+      throw const UnauthorizedException();
     }
 
     final response = await _sendProfileUpdate(
@@ -326,10 +343,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
 
     if (!mounted) return;
-    final clean = response.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final dynamic decoded = clean.isNotEmpty ? json.decode(clean) : null;
+    final dynamic decoded = _decodeJsonSafe(response.body);
     final Map<String, dynamic> responseData =
         decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+
+    if (response.statusCode == 401) {
+      throw UnauthorizedException(
+        responseData['message']?.toString() ??
+            'Session expired. Please log in again.',
+      );
+    }
 
     if (response.statusCode >= 200 &&
         response.statusCode < 300 &&
@@ -490,11 +513,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ElevatedButton(
             onPressed: () async {
               final prefs = await SharedPreferences.getInstance();
-              await prefs.setBool('isLoggedIn', false);
-              await prefs.remove(ApiConstants.tokenKey);
-              await prefs.remove('token');
-              await prefs.remove('auth_token');
-              await prefs.remove('access_token');
+              await AuthSession.clearSession(prefs);
               if (!mounted) return;
               Navigator.of(context).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -1312,6 +1331,10 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         emergencyContact: _emergencyCtrl.text.trim(),
       );
       if (mounted) Navigator.of(context).pop();
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1509,16 +1532,11 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = (prefs.getString(ApiConstants.tokenKey) ??
-              prefs.getString('token') ??
-              prefs.getString('auth_token') ??
-              '')
-          .trim();
-      if (token.isEmpty) {
-        setState(() {
-          _saving = false;
-          _err = 'Session expired. Please log in again.';
-        });
+      final token = await AuthSession.getToken(prefs);
+      if (token == null) {
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        await AuthSession.handleUnauthorized(context);
         return;
       }
 
@@ -1545,9 +1563,23 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
 
       if (!mounted) return;
       final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-      final dynamic decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+      dynamic decoded;
+      if (clean.isNotEmpty) {
+        try {
+          decoded = jsonDecode(clean);
+        } catch (_) {}
+      }
       final Map<String, dynamic> data =
           decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+
+      if (res.statusCode == 401) {
+        Navigator.of(context).pop();
+        await AuthSession.handleUnauthorized(
+          context,
+          message: (data['message'] ?? data['error'])?.toString(),
+        );
+        return;
+      }
 
       if (res.statusCode >= 200 &&
           res.statusCode < 300 &&

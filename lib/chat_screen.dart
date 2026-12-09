@@ -12,6 +12,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_constants.dart';
+import 'auth_session.dart';
 
 // =============================================================================
 // WORKACK DESIGN TOKENS
@@ -273,7 +274,7 @@ class HttpChatRepository implements ChatRepository {
   final http.Client _client;
 
   HttpChatRepository({
-    this.baseUrl = 'https://workack.com/HRMS-Workack/api_proxy.php/api/hrms/',
+    this.baseUrl = '${ApiConstants.baseUrl}/',
     http.Client? client,
   }) : _client = client ?? http.Client();
 
@@ -282,8 +283,33 @@ class HttpChatRepository implements ChatRepository {
   String? _resolveToken(SharedPreferences prefs) {
     final token = prefs.getString(ApiConstants.tokenKey) ??
         prefs.getString('token') ??
-        prefs.getString('auth_token');
+        prefs.getString('auth_token') ??
+        prefs.getString('access_token');
     return (token != null && token.trim().isNotEmpty) ? token.trim() : null;
+  }
+
+  dynamic _decodeJsonSafe(String rawBody) {
+    final clean = rawBody.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    if (clean.isEmpty) return null;
+    try {
+      return jsonDecode(clean);
+    } on FormatException {
+      throw Exception('Invalid response from server.');
+    }
+  }
+
+  String _extractErrorMessage(http.Response res, String fallback) {
+    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
+    if (clean.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(clean);
+        if (decoded is Map && decoded['message'] != null) {
+          final msg = decoded['message'].toString().trim();
+          if (msg.isNotEmpty) return msg;
+        }
+      } catch (_) {}
+    }
+    return fallback;
   }
 
   Future<Map<String, String>> _headers() async {
@@ -304,18 +330,24 @@ class HttpChatRepository implements ChatRepository {
     final token = _resolveToken(prefs);
 
     if (token == null) {
-      throw Exception('Session expired. Please log in again.');
+      throw const UnauthorizedException();
     }
 
     final uri = Uri.parse('${_normalizedBase}chat/channels');
     final res = await _client
         .get(uri, headers: await _headers())
         .timeout(const Duration(seconds: 15));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Failed to load chats (${res.statusCode}).');
+    if (res.statusCode == 401) {
+      throw UnauthorizedException(
+        _extractErrorMessage(res, 'Session expired. Please log in again.'),
+      );
     }
-    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        _extractErrorMessage(res, 'Failed to load chats (${res.statusCode}).'),
+      );
+    }
+    final decoded = _decodeJsonSafe(res.body);
     return _bundleFromJson(decoded, empId, userName);
   }
 
@@ -358,18 +390,27 @@ class HttpChatRepository implements ChatRepository {
     final prefs = await SharedPreferences.getInstance();
     final token = _resolveToken(prefs);
     if (token == null) {
-      throw Exception('Session expired. Please log in again.');
+      throw const UnauthorizedException();
     }
 
     final uri = Uri.parse('${_normalizedBase}chat/channels/$channelId/messages');
     final res = await _client
         .get(uri, headers: await _headers())
         .timeout(const Duration(seconds: 15));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Failed to load messages (${res.statusCode}).');
+    if (res.statusCode == 401) {
+      throw UnauthorizedException(
+        _extractErrorMessage(res, 'Session expired. Please log in again.'),
+      );
     }
-    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        _extractErrorMessage(
+          res,
+          'Failed to load messages (${res.statusCode}).',
+        ),
+      );
+    }
+    final decoded = _decodeJsonSafe(res.body);
     final list = decoded is List
         ? decoded
         : (decoded is Map ? (decoded['messages'] ?? decoded['data'] ?? []) : []);
@@ -391,7 +432,7 @@ class HttpChatRepository implements ChatRepository {
     final userName = prefs.getString('full_name') ?? 'User';
     final token = _resolveToken(prefs);
     if (token == null) {
-      throw Exception('Session expired. Please log in again.');
+      throw const UnauthorizedException();
     }
 
     final uri = Uri.parse('${_normalizedBase}chat/channels/$channelId/messages');
@@ -408,11 +449,20 @@ class HttpChatRepository implements ChatRepository {
         )
         .timeout(const Duration(seconds: 15));
 
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Failed to send message (${res.statusCode}).');
+    if (res.statusCode == 401) {
+      throw UnauthorizedException(
+        _extractErrorMessage(res, 'Session expired. Please log in again.'),
+      );
     }
-    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        _extractErrorMessage(
+          res,
+          'Failed to send message (${res.statusCode}).',
+        ),
+      );
+    }
+    final decoded = _decodeJsonSafe(res.body);
     if (decoded is Map<String, dynamic>) {
       final msgMap = decoded['message'] is Map<String, dynamic>
           ? decoded['message'] as Map<String, dynamic>
@@ -442,7 +492,7 @@ class HttpChatRepository implements ChatRepository {
     final prefs = await SharedPreferences.getInstance();
     final token = _resolveToken(prefs);
     if (token == null) {
-      throw Exception('Session expired. Please log in again.');
+      throw const UnauthorizedException();
     }
 
     final uri = Uri.parse('${_normalizedBase}chat/channels');
@@ -458,11 +508,20 @@ class HttpChatRepository implements ChatRepository {
           }),
         )
         .timeout(const Duration(seconds: 15));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Failed to create group (${res.statusCode}).');
+    if (res.statusCode == 401) {
+      throw UnauthorizedException(
+        _extractErrorMessage(res, 'Session expired. Please log in again.'),
+      );
     }
-    final clean = res.body.trim().replaceFirst(RegExp(r'^\ufeff'), '');
-    final decoded = clean.isNotEmpty ? jsonDecode(clean) : null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        _extractErrorMessage(
+          res,
+          'Failed to create group (${res.statusCode}).',
+        ),
+      );
+    }
+    final decoded = _decodeJsonSafe(res.body);
     final map = decoded is Map<String, dynamic>
         ? (decoded['channel'] is Map<String, dynamic>
             ? decoded['channel'] as Map<String, dynamic>
@@ -533,6 +592,10 @@ class _ChatScreenState extends State<ChatScreen> {
         _currentUserRole = bundle.currentUserRole;
         _loading = false;
       });
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1165,6 +1228,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
         _loading = false;
       });
       if (!silent) _scrollToBottom();
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      if (!silent) setState(() => _loading = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       if (!silent) {
@@ -1191,9 +1258,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
   Future<void> _pickImage() async {
     final picker = ImagePicker();
     final file = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
-    if (file == null) return;
+    if (!mounted || file == null) return;
 
     final bytes = await file.readAsBytes();
+    if (!mounted) return;
     final kb = (bytes.length / 1024).toStringAsFixed(1);
     final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
 
@@ -1235,6 +1303,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
         _sending = false;
       });
       _scrollToBottom();
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -2122,6 +2194,10 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
         memberIds: _selectedIds.toList(),
       );
       if (mounted) Navigator.of(context).pop(created);
+    } on UnauthorizedException catch (e) {
+      if (!mounted) return;
+      setState(() => _creating = false);
+      await AuthSession.handleUnauthorized(context, message: e.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
