@@ -65,17 +65,12 @@ class TaskItem {
   final String? dueDate;
   final String? deadlineTimestamp;
   final String? blockedReason;
-<<<<<<< HEAD
-  final String assignedBy;
-  final String assignedTo;
-  final bool isVerified;
-  final String verifiedBy;
-  final String? verifiedAt;
-=======
   final String assignedByName;
   final String assignedByRole;
   final String assigneeName;
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+  final bool isVerified;
+  final String verifiedBy;
+  final String? verifiedAt;
   final List<TaskComment> comments;
 
   TaskItem({
@@ -90,17 +85,12 @@ class TaskItem {
     this.dueDate,
     this.deadlineTimestamp,
     this.blockedReason,
-<<<<<<< HEAD
-    this.assignedBy = '',
-    this.assignedTo = '',
-    this.isVerified = false,
-    this.verifiedBy = '',
-    this.verifiedAt,
-=======
     this.assignedByName = '',
     this.assignedByRole = '',
     this.assigneeName = '',
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+    this.isVerified = false,
+    this.verifiedBy = '',
+    this.verifiedAt,
     this.comments = const [],
   });
 
@@ -133,7 +123,6 @@ class TaskItem {
             .toList()
         : <TaskComment>[];
 
-<<<<<<< HEAD
     final rawStatus = (json['status'] ?? 'Todo').toString();
     final rawVerified = json['isVerified'] ?? json['is_verified'] ?? json['verified'];
     final verStatus = (json['verificationStatus'] ?? json['verification_status'] ?? '')
@@ -146,7 +135,7 @@ class TaskItem {
         rawVerified?.toString().toLowerCase() == 'true' ||
         verStatus == 'verified' ||
         rawStatus.trim().toLowerCase() == 'verified';
-=======
+
     final Map<String, dynamic>? assignedByMap =
         json['assignedBy'] is Map<String, dynamic>
             ? json['assignedBy'] as Map<String, dynamic>
@@ -204,7 +193,13 @@ class TaskItem {
       if (json['assignee'] is String) json['assignee'],
       if (json['assignedTo'] is String) json['assignedTo'],
     ]);
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+
+    final resolvedVerifiedBy = _pickNonEmpty([
+      json['verifiedByName'],
+      json['verified_by_name'],
+      json['verifiedBy'],
+      json['verified_by'],
+    ]);
 
     return TaskItem(
       id: (json['id'] ?? json['task_id'] ?? '').toString(),
@@ -223,34 +218,12 @@ class TaskItem {
           json['deadline_timestamp']?.toString(),
       blockedReason:
           json['blockedReason']?.toString() ?? json['blocked_reason']?.toString(),
-<<<<<<< HEAD
-      assignedBy: (json['assignedByName'] ??
-              json['assigned_by_name'] ??
-              json['assignedBy'] ??
-              json['assigned_by'] ??
-              json['createdByName'] ??
-              '')
-          .toString(),
-      assignedTo: (json['assignedToName'] ??
-              json['assigned_to_name'] ??
-              json['assigneeName'] ??
-              json['assignedTo'] ??
-              json['assigned_to'] ??
-              '')
-          .toString(),
-      isVerified: isVerified,
-      verifiedBy: (json['verifiedByName'] ??
-              json['verified_by_name'] ??
-              json['verifiedBy'] ??
-              json['verified_by'] ??
-              '')
-          .toString(),
-      verifiedAt: json['verifiedAt']?.toString() ?? json['verified_at']?.toString(),
-=======
       assignedByName: resolvedAssignerName,
       assignedByRole: resolvedAssignerRole,
       assigneeName: resolvedAssigneeName,
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+      isVerified: isVerified,
+      verifiedBy: resolvedVerifiedBy,
+      verifiedAt: json['verifiedAt']?.toString() ?? json['verified_at']?.toString(),
       comments: parsedComments,
     );
   }
@@ -267,17 +240,12 @@ class TaskItem {
         'dueDate': dueDate,
         'deadlineTimestamp': deadlineTimestamp,
         'blockedReason': blockedReason,
-<<<<<<< HEAD
-        'assignedBy': assignedBy,
-        'assignedTo': assignedTo,
-        'isVerified': isVerified,
-        'verifiedBy': verifiedBy,
-        'verifiedAt': verifiedAt,
-=======
         'assignedByName': assignedByName,
         'assignedByRole': assignedByRole,
         'assigneeName': assigneeName,
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+        'isVerified': isVerified,
+        'verifiedBy': verifiedBy,
+        'verifiedAt': verifiedAt,
         'comments': comments.map((c) => c.toJson()).toList(),
       };
 
@@ -294,17 +262,12 @@ class TaskItem {
     String? deadlineTimestamp,
     String? blockedReason,
     bool clearBlockedReason = false,
-<<<<<<< HEAD
-    String? assignedBy,
-    String? assignedTo,
-    bool? isVerified,
-    String? verifiedBy,
-    String? verifiedAt,
-=======
     String? assignedByName,
     String? assignedByRole,
     String? assigneeName,
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+    bool? isVerified,
+    String? verifiedBy,
+    String? verifiedAt,
     List<TaskComment>? comments,
   }) {
     return TaskItem(
@@ -320,17 +283,12 @@ class TaskItem {
       deadlineTimestamp: deadlineTimestamp ?? this.deadlineTimestamp,
       blockedReason:
           clearBlockedReason ? null : (blockedReason ?? this.blockedReason),
-<<<<<<< HEAD
-      assignedBy: assignedBy ?? this.assignedBy,
-      assignedTo: assignedTo ?? this.assignedTo,
-      isVerified: isVerified ?? this.isVerified,
-      verifiedBy: verifiedBy ?? this.verifiedBy,
-      verifiedAt: verifiedAt ?? this.verifiedAt,
-=======
       assignedByName: assignedByName ?? this.assignedByName,
       assignedByRole: assignedByRole ?? this.assignedByRole,
       assigneeName: assigneeName ?? this.assigneeName,
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+      isVerified: isVerified ?? this.isVerified,
+      verifiedBy: verifiedBy ?? this.verifiedBy,
+      verifiedAt: verifiedAt ?? this.verifiedAt,
       comments: comments ?? this.comments,
     );
   }

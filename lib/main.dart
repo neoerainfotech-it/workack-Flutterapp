@@ -24,7 +24,9 @@ void main() async {
           prefs.getString('access_token') ??
           '')
       .trim();
-  final bool isLoggedIn = isLoggedInFlag && savedToken.isNotEmpty;
+  final String savedEmpId = (prefs.getString('emp_id') ?? '').trim();
+  final bool isLoggedIn =
+      isLoggedInFlag && (savedToken.isNotEmpty || savedEmpId.isNotEmpty);
 
   runApp(AttendanceApp(
     onboardingCompleted: onboardingCompleted, 
