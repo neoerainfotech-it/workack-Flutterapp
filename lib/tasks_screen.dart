@@ -607,38 +607,20 @@ class _TaskCard extends StatelessWidget {
                     ),
                   ),
                 ],
-<<<<<<< HEAD
-                if (task.assignedBy.isNotEmpty || task.assignedTo.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (task.assignedBy.isNotEmpty)
-                        Text(
-                          'Assigned by ${task.assignedBy}',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: kPrimaryGreen,
-                          ),
-                        ),
-                      if (task.assignedTo.isNotEmpty)
-                        Text(
-                          '• To ${task.assignedTo}',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF475569),
-                          ),
-                        ),
-                    ],
-                  ),
-=======
                 if (task.assignedByName.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   _AssignerRow(task: task),
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
+                ],
+                if (task.assigneeName.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Assigned to ${task.assigneeName}',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF475569),
+                    ),
+                  ),
                 ],
                 if (task.status == 'Blocked' &&
                     task.blockedReason != null &&
@@ -1022,53 +1004,48 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                 ),
               ),
             ],
-<<<<<<< HEAD
-            if (_task.assignedBy.isNotEmpty ||
-                _task.assignedTo.isNotEmpty ||
-                _task.isVerified) ...[
+            if (_task.assignedByName.isNotEmpty) ...[
               const SizedBox(height: 12),
+              _AssignerRow(task: _task),
+            ],
+            if (_task.assigneeName.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Assigned to ${_task.assigneeName}',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: kTextMuted,
+                ),
+              ),
+            ],
+            if (_task.status == 'Completed' || _task.isVerified) ...[
+              const SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
+                  color: _task.isVerified
+                      ? const Color(0xFFECFDF5)
+                      : const Color(0xFFFFFBEB),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(
+                    color: _task.isVerified
+                        ? const Color(0xFFA7F3D0)
+                        : const Color(0xFFFDE68A),
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_task.assignedBy.isNotEmpty)
-                      Text(
-                        'Assigned By: ${_task.assignedBy}',
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: kTextDark,
-                        ),
-                      ),
-                    if (_task.assignedTo.isNotEmpty)
-                      Text(
-                        'Assigned To: ${_task.assignedTo}',
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: kTextDark,
-                        ),
-                      ),
-                    Text(
-                      _task.isVerified
-                          ? 'Verification: Verified${_task.verifiedBy.isNotEmpty ? ' by ${_task.verifiedBy}' : ''}'
-                          : 'Verification: Pending Verification',
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _task.isVerified
-                            ? const Color(0xFF065F46)
-                            : const Color(0xFFB45309),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  _task.isVerified
+                      ? 'Verification: Verified${_task.verifiedBy.isNotEmpty ? ' by ${_task.verifiedBy}' : ''}'
+                      : 'Verification: Pending Verification',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _task.isVerified
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFFB45309),
+                  ),
                 ),
               ),
             ],
@@ -1103,20 +1080,6 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-=======
-            if (_task.assignedByName.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _AssignerRow(task: _task),
-            ],
-            if (_task.assigneeName.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Assigned to ${_task.assigneeName}',
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: kTextMuted,
->>>>>>> 62301b2aa6568e5ac07882d2379af63e38a60f23
                 ),
               ),
             ],
