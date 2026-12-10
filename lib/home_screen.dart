@@ -5,13 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:camera/camera.dart';
-import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:flutter/foundation.dart';
-import 'dart:io' as io; 
+import 'dart:io' as io;
 import 'dart:async';
 import 'dart:convert';
 import 'constants.dart';
+import 'face_scan_screen.dart';
 import 'profile_screen.dart';
 import 'attendance_screen.dart';
 import 'apply_leave_screen.dart';
@@ -1209,35 +1208,43 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     }
   }
 
-  void _startFaceScan({Position? position}) {
+  Future<void> _startFaceScan({Position? position}) async {
     if (_isActionLocked || !mounted) return;
     setState(() => _isActionLocked = true);
 
-    showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      isDismissible: false, 
-      builder: (context) => const FaceScanModal(), 
-    ).then((success) async {
+    try {
+      final result = await Navigator.of(context).push<FaceVerificationResult>(
+        MaterialPageRoute(
+          builder: (_) => const FaceScanScreen(mode: FaceScanMode.checkIn),
+        ),
+      );
       if (!mounted) return;
-      if (success == true) {
-        final nowIso = DateTime.now().toIso8601String(); 
-        
+      if (result != null && result.verified) {
+        final nowIso = DateTime.now().toIso8601String();
+
         setState(() {
           _updateTodayData('workState', WorkState.checkedIn.index);
           _updateTodayData('checkInTime', nowIso);
-          _swipePosition = 0.0; 
+          _swipePosition = 0.0;
         });
-        
-        _showInlineStatus("Identity Verified. Checked In!");
-        await _syncAttendanceWithServer('check_in', nowIso, lat: position?.latitude, lon: position?.longitude);
+
+        _showInlineStatus('Identity Verified. Checked In!');
+        await _syncAttendanceWithServer(
+          'check_in',
+          nowIso,
+          lat: position?.latitude,
+          lon: position?.longitude,
+          selfieUrl: result.selfieDataUri,
+          faceVerified: true,
+        );
       } else {
         setState(() => _swipePosition = 0.0);
       }
-      if (!mounted) return;
-      setState(() => _isActionLocked = false); 
-    });
+    } finally {
+      if (mounted) {
+        setState(() => _isActionLocked = false);
+      }
+    }
   }
 
   Future<String?> _showBreakReasonSheet() {
@@ -1457,6 +1464,22 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         Navigator.pop(dialogContext);
         if (!mounted) return;
 
+        FaceVerificationResult? faceResult;
+        if (_isCameraRequiredByAdmin) {
+          faceResult = await Navigator.of(context).push<FaceVerificationResult>(
+            MaterialPageRoute(
+              builder: (_) =>
+                  const FaceScanScreen(mode: FaceScanMode.checkOut),
+            ),
+          );
+          if (!mounted) return;
+          if (faceResult == null || !faceResult.verified) {
+            setState(() => _isActionLocked = false);
+            _showInlineStatus('Face verification is required to check out.');
+            return;
+          }
+        }
+
         setState(() => _isActionLocked = true);
         _showInlineStatus("Getting final location...");
 
@@ -1484,7 +1507,15 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         });
         
         _showInlineStatus("Checked Out for the day");
-        await _syncAttendanceWithServer('check_out', nowIso, breakMins: totalBreak, lat: currentPosition?.latitude, lon: currentPosition?.longitude);
+        await _syncAttendanceWithServer(
+          'check_out',
+          nowIso,
+          breakMins: totalBreak,
+          lat: currentPosition?.latitude,
+          lon: currentPosition?.longitude,
+          selfieUrl: faceResult?.selfieDataUri,
+          faceVerified: faceResult?.verified,
+        );
       }, 
       child: const Text("Check Out", style: TextStyle(color: Colors.white)),
     );
@@ -2357,6 +2388,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     String? breakType,
     double? lat,
     double? lon,
+    String? selfieUrl,
+    bool? faceVerified,
   }) async {
     final logger = Logger(
       printer: PrettyPrinter(
@@ -2383,6 +2416,11 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           requestBody = {
             if (lat != null) 'latitude': lat,
             if (lon != null) 'longitude': lon,
+            if (selfieUrl != null && selfieUrl.isNotEmpty)
+              'selfie_url': selfieUrl,
+            if (selfieUrl != null && selfieUrl.isNotEmpty)
+              'punch_selfie_url': selfieUrl,
+            if (faceVerified != null) 'faceVerified': faceVerified,
             'workMode': _workMode,
           };
           break;
@@ -2403,6 +2441,11 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           requestBody = {
             if (lat != null) 'latitude': lat,
             if (lon != null) 'longitude': lon,
+            if (selfieUrl != null && selfieUrl.isNotEmpty)
+              'selfie_url': selfieUrl,
+            if (selfieUrl != null && selfieUrl.isNotEmpty)
+              'punch_selfie_url': selfieUrl,
+            if (faceVerified != null) 'faceVerified': faceVerified,
           };
           break;
         default:
@@ -2447,336 +2490,5 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       logger.e('🛑 TRANSIT ERROR: $e');
       _showInlineStatus('Offline Sync Completed Locally.');
     }
-  }
-}
-
-// =========================================================================
-// FACE SCAN MODAL (FAST FACE PRESENCE DETECTION + HARDENED ROTATION)
-// =========================================================================
-class FaceScanModal extends StatefulWidget {
-  const FaceScanModal({super.key});
-  @override
-  State<FaceScanModal> createState() => _FaceScanModalState();
-}
-
-class _FaceScanModalState extends State<FaceScanModal> with TickerProviderStateMixin {
-  final bool isDevMode = kIsWeb;
-
-  int _scanStatus = 0; // 0 = Scanning, 1 = Verified, 2 = Failed
-  CameraController? _cameraController;
-  FaceDetector? _faceDetector;
-  bool _isFaceDetected = false;
-  bool _cameraInitialized = false;
-  bool _isProcessingFrame = false;
-  Timer? _timeoutTimer;
-
-  late AnimationController _checkAnimController;
-  late Animation<double> _checkScaleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkAnimController = AnimationController(duration: const Duration(milliseconds: 1000), vsync: this);
-    _checkScaleAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _checkAnimController, curve: Curves.elasticOut),
-    );
-
-    if (isDevMode) {
-      _simulateDevModeScan();
-    } else {
-      _initializeRealCamera();
-    }
-  }
-
-  Future<void> _simulateDevModeScan() async {
-    setState(() => _scanStatus = 0);
-    await Future.delayed(const Duration(seconds: 2));
-    if (mounted) _completeFaceScan(true);
-  }
-
-  Future<void> _initializeRealCamera() async {
-    if (kIsWeb) { _simulateDevModeScan(); return; }
-
-    try {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) {
-        setState(() => _scanStatus = 2);
-        _showErrorSnackBar("No camera hardware detected on device.");
-        return;
-      }
-
-      final frontCamera = cameras.firstWhere(
-        (camera) => camera.lensDirection == CameraLensDirection.front, 
-        orElse: () => cameras[0]
-      );
-
-      _cameraController = CameraController(
-        frontCamera,
-        ResolutionPreset.medium,
-        enableAudio: false, 
-        imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS 
-            ? ImageFormatGroup.bgra8888 
-            : ImageFormatGroup.yuv420, 
-      );
-
-      await _cameraController!.initialize();
-
-      _faceDetector = FaceDetector(
-        options: FaceDetectorOptions(
-          performanceMode: FaceDetectorMode.fast,
-          enableLandmarks: false,
-          enableContours: false,
-          enableClassification: false,
-          enableTracking: false,
-        ),
-      );
-
-      if (!mounted) return;
-      setState(() {
-        _scanStatus = 0;
-        _cameraInitialized = true;
-      });
-      
-      _startFaceDetection();
-    } catch (e) {
-      if (mounted) {
-        setState(() => _scanStatus = 2);
-        _showErrorSnackBar("Camera initialization failed: $e");
-      }
-    }
-  }
-
-  void _startFaceDetection() {
-  _timeoutTimer?.cancel();
-  _timeoutTimer = Timer(const Duration(seconds: 12), () {
-    if (mounted && !_isFaceDetected && _scanStatus == 0) {
-      setState(() => _scanStatus = 2);
-      try { _cameraController?.stopImageStream(); } catch (_) {}
-    }
-  });
-
-  _cameraController?.startImageStream((CameraImage image) async {
-    if (_isFaceDetected || _isProcessingFrame || !mounted) return;
-    
-    _isProcessingFrame = true;
-
-    try {
-      final sensorOrientation = _cameraController!.description.sensorOrientation;
-      
-      InputImageRotation rotation;
-      switch (sensorOrientation) {
-        case 90:
-          rotation = InputImageRotation.rotation90deg;
-          break;
-        case 180:
-          rotation = InputImageRotation.rotation180deg;
-          break;
-        case 270:
-          rotation = InputImageRotation.rotation270deg;
-          break;
-        default:
-          rotation = InputImageRotation.rotation0deg;
-          break;
-      }
-
-      // Concatenate all planes into a single byte buffer safely
-      final WriteBuffer allBytes = WriteBuffer();
-      for (final Plane plane in image.planes) {
-        allBytes.putUint8List(plane.bytes);
-      }
-      final bytes = allBytes.done().buffer.asUint8List();
-
-      // Fix format resolution for Android (nv21) & iOS (bgra8888)
-      final InputImageFormat format = defaultTargetPlatform == TargetPlatform.iOS
-          ? InputImageFormat.bgra8888
-          : (InputImageFormatValue.fromRawValue(image.format.raw) ?? InputImageFormat.nv21);
-
-      final inputImage = InputImage.fromBytes(
-        bytes: bytes,
-        metadata: InputImageMetadata(
-          size: Size(image.width.toDouble(), image.height.toDouble()),
-          rotation: rotation,
-          format: format, 
-          bytesPerRow: image.planes[0].bytesPerRow,
-        ),
-      );
-
-      final faces = await _faceDetector!.processImage(inputImage);
-      
-      if (mounted && !_isFaceDetected && faces.isNotEmpty) {
-        _timeoutTimer?.cancel();
-        _completeFaceScan(true);
-      }
-    } catch (e) {
-      debugPrint("Frame processing error: $e");
-    } finally {
-      _isProcessingFrame = false;
-    }
-  });
-}
-  
-  Future<void> _completeFaceScan(bool success) async {
-    if (_isFaceDetected) return;
-    _timeoutTimer?.cancel();
-    
-    if (mounted) {
-      setState(() { 
-        _isFaceDetected = true; 
-        _scanStatus = 1; 
-      });
-      _checkAnimController.forward();
-    }
-    
-    try {
-      await _cameraController?.stopImageStream();
-    } catch (e) {
-      debugPrint('Stream stop: $e');
-    }
-
-    await Future.delayed(const Duration(milliseconds: 1200));
-    if (mounted) Navigator.pop(context, success);
-  }
-
-  void _showErrorSnackBar(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: Colors.redAccent));
-  }
-
-  @override
-  void dispose() {
-    _timeoutTimer?.cancel();
-    _cameraController?.dispose();
-    _faceDetector?.close();
-    _checkAnimController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(32))),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(4))),
-              const SizedBox(height: 32),
-              Text(
-                _scanStatus == 0 ? "Verify Your Identity" : _scanStatus == 1 ? "Verification Successful" : "Verification Failed",
-                style: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w800, color: _scanStatus == 2 ? Colors.redAccent : kTextDark),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                _scanStatus == 0 ? "Position your face clearly in the frame" : _scanStatus == 1 ? "Your identity has been verified successfully" : "Could not verify your identity. Please try again.",
-                style: GoogleFonts.inter(fontSize: 15, color: kTextMuted, height: 1.5), textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 40),
-              Container(
-                height: 220, width: 220,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: _scanStatus == 0 ? kPrimaryGreen.withValues(alpha: 0.2) : _scanStatus == 1 ? kPrimaryGreen.withValues(alpha: 0.15) : Colors.redAccent.withValues(alpha: 0.1),
-                      blurRadius: 30, spreadRadius: 8,
-                    ),
-                  ],
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: _scanStatus == 0 ? kPrimaryGreen.withValues(alpha: 0.4) : _scanStatus == 1 ? kPrimaryGreen : Colors.redAccent, width: 3),
-                    color: Colors.black.withValues(alpha: 0.02),
-                  ),
-                  child: _scanStatus == 0
-                    ? (isDevMode 
-                        ? const Center(child: Icon(Icons.developer_mode_rounded, size: 80, color: kPrimaryGreen))
-                        : (_cameraInitialized && _cameraController != null && _cameraController!.value.isInitialized
-                          ? ClipOval(child: CameraPreview(_cameraController!))
-                          : Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const SkeletonCircle(size: 56),
-                                  const SizedBox(height: 16),
-                                  Text("Initializing...", style: GoogleFonts.inter(fontSize: 12, color: kTextMuted, fontWeight: FontWeight.w500)),
-                                ],
-                              ),
-                            )))
-                    : Center(
-                        child: _scanStatus == 1
-                          ? ScaleTransition(
-                              scale: _checkScaleAnimation,
-                              child: Container(
-                                width: 120, height: 120,
-                                decoration: BoxDecoration(shape: BoxShape.circle, color: kPrimaryGreen.withValues(alpha: 0.1)),
-                                child: const Icon(Icons.check_circle_rounded, color: kPrimaryGreen, size: 100),
-                              ),
-                            )
-                          : Container(
-                              width: 120, height: 120,
-                              decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.redAccent.withValues(alpha: 0.1)),
-                              child: const Icon(Icons.cancel_rounded, color: Colors.redAccent, size: 100),
-                            ),
-                      ),
-                ),
-              ),
-              const SizedBox(height: 40),
-              if (_scanStatus == 0)
-                Column(
-                  children: [
-                    Text(isDevMode ? "Dev Mode Active..." : "Scanning...", style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: kPrimaryGreen, letterSpacing: 0.5)),
-                    const SizedBox(height: 16),
-                    const SkeletonBox(height: 6, borderRadius: 99),
-                  ],
-                ),
-              const SizedBox(height: 32),
-              if (_scanStatus == 0)
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () {
-                      _timeoutTimer?.cancel();
-                      Navigator.pop(context, false);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      side: const BorderSide(color: Colors.redAccent),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: Text("Cancel", style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.redAccent)),
-                  ),
-                )
-              else if (_scanStatus == 2)
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      setState(() => _scanStatus = 0);
-                      _isFaceDetected = false;
-                      _isProcessingFrame = false;
-                      _checkAnimController.reset();
-                      if (isDevMode) {
-                        _simulateDevModeScan();
-                      } else {
-                        _initializeRealCamera();
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: kPrimaryGreen,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: Text("Try Again", style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white)),
-                  ),
-                ),
-              const SizedBox(height: 20),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
