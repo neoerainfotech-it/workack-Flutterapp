@@ -93,7 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
         isActiveTab: _bottomNavIndex == 3,
         onUnauthorized: () => AuthSession.handleUnauthorized(context),
       ),
-      const ProfileScreen(),
+      ProfileScreen(isActiveTab: _bottomNavIndex == 4),
     ];
 
     return Scaffold(

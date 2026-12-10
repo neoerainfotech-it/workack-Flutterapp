@@ -131,7 +131,28 @@ class EmployeeProfileData {
       designation: (json['jobTitle'] ?? json['designation'] ?? json['title'] ?? '').toString(),
       roleName: (json['roleName'] ?? json['role_name'] ?? json['role'] ?? json['jobTitle'] ?? '').toString(),
       joiningDate: (json['joiningDate'] ?? json['joining_date'] ?? json['date_of_joining'] ?? '').toString(),
-      managerName: (json['managerName'] ?? json['manager_name'] ?? '').toString(),
+      managerName: (() {
+        final mgrMap = json['manager'] is Map<String, dynamic>
+            ? json['manager'] as Map<String, dynamic>
+            : (json['reportingManager'] is Map<String, dynamic>
+                ? json['reportingManager'] as Map<String, dynamic>
+                : null);
+        return (json['managerName'] ??
+                json['manager_name'] ??
+                json['managerFullName'] ??
+                json['reportingManagerName'] ??
+                json['reporting_manager_name'] ??
+                json['reportingTo'] ??
+                json['reporting_to'] ??
+                mgrMap?['name'] ??
+                mgrMap?['fullName'] ??
+                mgrMap?['full_name'] ??
+                (json['manager'] is String ? json['manager'] : null) ??
+                (json['reportingManager'] is String ? json['reportingManager'] : null) ??
+                '')
+            .toString()
+            .trim();
+      })(),
       workMode: (json['workMode'] ?? json['work_mode'] ?? '').toString(),
       skills: parsedSkills,
       availableLocations: parsedLocs,
@@ -144,7 +165,9 @@ class EmployeeProfileData {
 // =============================================================================
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  final bool isActiveTab;
+
+  const ProfileScreen({super.key, this.isActiveTab = true});
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -160,6 +183,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _fetchProfileData();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActiveTab && widget.isActiveTab) {
+      _fetchProfileData(silent: true);
+    }
   }
 
   String? _readToken(SharedPreferences prefs) {
@@ -191,11 +222,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     };
   }
 
-  Future<void> _fetchProfileData() async {
-    setState(() {
-      _isLoading = true;
-      _errorMsg = null;
-    });
+  Future<void> _fetchProfileData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _errorMsg = null;
+      });
+    }
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -228,16 +261,73 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
           decoded is Map<String, dynamic>) {
-        final dynamic userPayload = decoded['user'] is Map<String, dynamic>
-            ? decoded['user']
-            : (decoded['data'] is Map<String, dynamic>
-                ? decoded['data']
-                : decoded);
+        final Map<String, dynamic> mergedPayload = <String, dynamic>{
+          ...decoded,
+          if (decoded['data'] is Map<String, dynamic>)
+            ...(decoded['data'] as Map<String, dynamic>),
+          if (decoded['profile'] is Map<String, dynamic>)
+            ...(decoded['profile'] as Map<String, dynamic>),
+          if (decoded['user'] is Map<String, dynamic>)
+            ...(decoded['user'] as Map<String, dynamic>),
+          if (decoded['data'] is Map<String, dynamic> &&
+              (decoded['data'] as Map<String, dynamic>)['user']
+                  is Map<String, dynamic>)
+            ...((decoded['data'] as Map<String, dynamic>)['user']
+                as Map<String, dynamic>),
+        };
 
-        if (userPayload is Map<String, dynamic> &&
-            decoded['success'] != false &&
+        if (decoded['success'] != false &&
             decoded['status']?.toString().toLowerCase() != 'error') {
-          final parsed = EmployeeProfileData.fromJson(userPayload);
+          var parsed = EmployeeProfileData.fromJson(mergedPayload);
+
+          // Fallback to /employees/profile or /auth/profile if managerName is missing from /auth/me
+          if (parsed.managerName.isEmpty || parsed.availableLocations.isEmpty) {
+            for (final url in [
+              '${ApiConstants.baseUrl}/employees/profile',
+              ApiConstants.updateProfile,
+            ]) {
+              try {
+                final extraRes = await http
+                    .get(Uri.parse(url), headers: _authHeaders(token))
+                    .timeout(const Duration(seconds: 8));
+                if (extraRes.statusCode >= 200 && extraRes.statusCode < 300) {
+                  final extraDecoded = _decodeJsonSafe(extraRes.body);
+                  if (extraDecoded is Map<String, dynamic>) {
+                    final extraMerged = <String, dynamic>{
+                      ...extraDecoded,
+                      if (extraDecoded['data'] is Map<String, dynamic>)
+                        ...(extraDecoded['data'] as Map<String, dynamic>),
+                      if (extraDecoded['profile'] is Map<String, dynamic>)
+                        ...(extraDecoded['profile'] as Map<String, dynamic>),
+                      if (extraDecoded['user'] is Map<String, dynamic>)
+                        ...(extraDecoded['user'] as Map<String, dynamic>),
+                    };
+                    final extraParsed = EmployeeProfileData.fromJson(extraMerged);
+                    parsed = EmployeeProfileData(
+                      empId: parsed.empId.isNotEmpty ? parsed.empId : extraParsed.empId,
+                      name: parsed.name.isNotEmpty ? parsed.name : extraParsed.name,
+                      email: parsed.email.isNotEmpty ? parsed.email : extraParsed.email,
+                      personalEmail: parsed.personalEmail.isNotEmpty ? parsed.personalEmail : extraParsed.personalEmail,
+                      phone: parsed.phone.isNotEmpty ? parsed.phone : extraParsed.phone,
+                      emergencyContact: parsed.emergencyContact.isNotEmpty ? parsed.emergencyContact : extraParsed.emergencyContact,
+                      location: parsed.location.isNotEmpty ? parsed.location : extraParsed.location,
+                      department: parsed.department.isNotEmpty ? parsed.department : extraParsed.department,
+                      designation: parsed.designation.isNotEmpty ? parsed.designation : extraParsed.designation,
+                      roleName: parsed.roleName.isNotEmpty ? parsed.roleName : extraParsed.roleName,
+                      joiningDate: parsed.joiningDate.isNotEmpty ? parsed.joiningDate : extraParsed.joiningDate,
+                      managerName: parsed.managerName.isNotEmpty ? parsed.managerName : extraParsed.managerName,
+                      workMode: parsed.workMode.isNotEmpty ? parsed.workMode : extraParsed.workMode,
+                      skills: parsed.skills.isNotEmpty ? parsed.skills : extraParsed.skills,
+                      availableLocations: parsed.availableLocations.isNotEmpty ? parsed.availableLocations : extraParsed.availableLocations,
+                    );
+                    if (parsed.managerName.isNotEmpty) break;
+                  }
+                }
+              } catch (_) {}
+            }
+          }
+
+          if (!mounted) return;
           final resolvedEmpId =
               parsed.empId.isNotEmpty ? parsed.empId : loggedInEmpId;
           final savedSkills = resolvedEmpId.isNotEmpty
