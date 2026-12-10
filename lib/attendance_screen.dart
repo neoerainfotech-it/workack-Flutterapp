@@ -775,7 +775,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         : (widget.currentUser ?? const AttendanceEmployee(name: 'Staff Member', role: 'Employee'));
 
     _loadInitial();
-    _autoSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    _autoSyncTimer = Timer.periodic(const Duration(minutes: 2), (_) {
       if (mounted && widget.isActiveTab) {
         _loadInitial(silent: true);
       }

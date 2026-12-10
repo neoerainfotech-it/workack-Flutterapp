@@ -110,23 +110,25 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      floatingActionButton: Padding(
-        padding: EdgeInsets.only(bottom: _bottomNavIndex == 0 ? 104 : 8),
-        child: FloatingActionButton(
-          heroTag: 'floating_chat_btn',
-          tooltip: 'Team Chat',
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const ChatScreen()),
-            );
-          },
-          backgroundColor: kPrimaryGreen,
-          elevation: 6,
-          shape: const CircleBorder(),
-          child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 24),
-        ),
-      ),
+      floatingActionButton: (_bottomNavIndex == 0 && !_isTransitioningTab)
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 104),
+              child: FloatingActionButton(
+                heroTag: 'floating_chat_btn',
+                tooltip: 'Team Chat',
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const ChatScreen()),
+                  );
+                },
+                backgroundColor: kPrimaryGreen,
+                elevation: 6,
+                shape: const CircleBorder(),
+                child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 24),
+              ),
+            )
+          : null,
       bottomNavigationBar: SafeArea(
         top: false,
         child: Container(
@@ -346,11 +348,11 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       });
     });
     
-    _uiTickTimer = Timer.periodic(const Duration(seconds: 30), (timer) {
+    _uiTickTimer = Timer.periodic(const Duration(minutes: 2), (timer) {
       if (!mounted) return;
       _handleMidnightRollover();
-      _fetchDashboardData(); 
-      setState(() {}); 
+      _fetchDashboardData();
+      setState(() {});
     });
   }
 
@@ -565,26 +567,43 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
 
   void _handleMidnightRollover() {
     if (_attendanceDatabase.isEmpty) return;
-    
-    DateTime yesterday = DateTime.now().subtract(const Duration(days: 1));
-    String yKey = _getDateKey(yesterday);
-    
-    if (_attendanceDatabase.containsKey(yKey)) {
-      var yData = _attendanceDatabase[yKey] as Map<String, dynamic>;
-      int stateIndex = yData['workState'] as int? ?? 0;
-      
-      if (stateIndex == WorkState.checkedIn.index || stateIndex == WorkState.onBreak.index) {
-        DateTime forcedCheckout = DateTime(yesterday.year, yesterday.month, yesterday.day, 23, 59);
-        yData['workState'] = WorkState.checkedOut.index;
-        yData['checkOutTime'] = forcedCheckout.toIso8601String();
-        if (stateIndex == WorkState.onBreak.index && yData['breakStartTime'] != null) {
-          DateTime bs = DateTime.parse(yData['breakStartTime'] as String);
-          yData['breakMinutes'] = (yData['breakMinutes'] as int? ?? 0) + forcedCheckout.difference(bs).inMinutes;
-          yData['breakStartTime'] = null;
+
+    final String todayKey = _todayKey;
+    bool changed = false;
+
+    for (final entry in _attendanceDatabase.entries) {
+      final String key = entry.key;
+      // Auto-close any past day (before today 00:00) that is still checkedIn or onBreak.
+      if (key.compareTo(todayKey) >= 0) continue;
+
+      final dayData = entry.value;
+      if (dayData is! Map<String, dynamic>) continue;
+
+      final int stateIndex = dayData['workState'] as int? ?? 0;
+      if (stateIndex == WorkState.checkedIn.index ||
+          stateIndex == WorkState.onBreak.index) {
+        final DateTime? parsedDay = DateTime.tryParse(key);
+        final DateTime dayDate = parsedDay ?? DateTime.now().subtract(const Duration(days: 1));
+        final DateTime forcedCheckout =
+            DateTime(dayDate.year, dayDate.month, dayDate.day, 23, 59);
+
+        dayData['workState'] = WorkState.checkedOut.index;
+        dayData['checkOutTime'] ??= forcedCheckout.toIso8601String();
+        if (stateIndex == WorkState.onBreak.index && dayData['breakStartTime'] != null) {
+          final DateTime? bs = DateTime.tryParse(dayData['breakStartTime'] as String);
+          if (bs != null && forcedCheckout.isAfter(bs)) {
+            dayData['breakMinutes'] =
+                (dayData['breakMinutes'] as int? ?? 0) + forcedCheckout.difference(bs).inMinutes;
+          }
+          dayData['breakStartTime'] = null;
+          dayData['currentBreakType'] = null;
         }
-        _attendanceDatabase[yKey] = yData;
-        _saveState();
+        changed = true;
       }
+    }
+
+    if (changed) {
+      _saveState();
     }
   }
 
@@ -666,10 +685,6 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             .get(Uri.parse(ApiConstants.me), headers: headers)
             .timeout(const Duration(seconds: 15))
             .catchError((_) => http.Response('', 500)),
-        http
-            .get(Uri.parse(ApiConstants.announcements), headers: headers)
-            .timeout(const Duration(seconds: 15))
-            .catchError((_) => http.Response('', 500)),
       ]);
 
       if (!mounted) return;
@@ -677,12 +692,10 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       final todayRes = responses[0];
       final locRes = responses[1];
       final meRes = responses[2];
-      final annRes = responses[3];
 
       if (todayRes.statusCode == 401 ||
           locRes.statusCode == 401 ||
-          meRes.statusCode == 401 ||
-          annRes.statusCode == 401) {
+          meRes.statusCode == 401) {
         await AuthSession.handleUnauthorized(context);
         return;
       }
@@ -831,6 +844,12 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
 
         final rawState =
             (pickTodayField(['state', 'status']) ?? '').toString().toUpperCase().trim();
+        final rawServerDate = _cleanValue(
+          pickTodayField(['date', 'attendanceDate', 'attendance_date', 'workDate']),
+        );
+        final bool isStalePreviousDay = rawServerDate != null &&
+            rawServerDate.length >= 10 &&
+            rawServerDate.substring(0, 10) != _todayKey;
         final bool isServerOnBreak =
             pickTodayField(['onBreak', 'on_break']) == true ||
                 rawState == 'BREAK' ||
@@ -838,14 +857,23 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                 rawState == 'ON BREAK' ||
                 hasOpenBreakObject;
 
-        if (hasCheckOut ||
+        if (isStalePreviousDay) {
+          todayMap['workState'] = WorkState.initial.index;
+          todayMap['checkInTime'] = null;
+          todayMap['checkOutTime'] = null;
+          todayMap['breakStartTime'] = null;
+          todayMap['currentBreakType'] = null;
+          todayMap['netWorkMinutes'] = null;
+          todayMap['totalHoursLabel'] = null;
+          todayMap['breakLogs'] = null;
+        } else if (hasCheckOut ||
             rawState == 'COMPLETED' ||
             rawState == 'CHECKED OUT' ||
             rawState == 'CHECKED_OUT') {
           todayMap['workState'] = WorkState.checkedOut.index;
           todayMap['breakStartTime'] = null;
           todayMap['currentBreakType'] = null;
-        } else if (isServerOnBreak) {
+        } else if (hasCheckIn && isServerOnBreak) {
           todayMap['workState'] = WorkState.onBreak.index;
           todayMap['breakStartTime'] ??= _cleanValue(
                 activeBreakMap?['startTime'] ??
@@ -861,11 +889,13 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
           if (resolvedBreakType != null) {
             todayMap['currentBreakType'] = resolvedBreakType;
           }
-        } else if (hasCheckIn ||
-            rawState == 'WORKING' ||
-            rawState == 'CHECKED IN' ||
-            rawState == 'CHECKED_IN' ||
-            rawState == 'PRESENT') {
+        } else if (hasCheckIn &&
+            (rawState.isEmpty ||
+                rawState == 'WORKING' ||
+                rawState == 'CHECKED IN' ||
+                rawState == 'CHECKED_IN' ||
+                rawState == 'PRESENT' ||
+                rawState == 'WFH')) {
           if (pickTodayField(['onBreak', 'on_break']) == false ||
               rawState == 'WORKING' ||
               !isLocallyOnBreak) {

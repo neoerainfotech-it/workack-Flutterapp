@@ -50,6 +50,9 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -61,9 +64,9 @@ android {
                 signingConfig = signingConfigs.getByName("debug")
             }
             
-            // Code optimization switches
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Code & resource shrinking for smaller APK size
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -71,11 +74,10 @@ android {
         }
     }
 
-    // 24. Force the compiler to completely bypass the native `.so` binary stripping phase
-    // This stops Gradle 8.14 from crashing on external C++ components used by MLKit
+    // 24. Keep native `.so` unstripped for MLKit C++ compatibility while compressing them in the APK
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             doNotStrip("**/*.so")
         }
     }

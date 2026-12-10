@@ -65,6 +65,8 @@ class NotificationCenterService {
   NotificationCenterService._();
 
   static const Duration _timeout = Duration(seconds: 12);
+  static DateTime? _lastUnreadFetchAt;
+  static int _cachedUnreadCount = 0;
 
   static String _seenKey(String empId) => 'seen_notification_ids_$empId';
   static String _clearedKey(String empId) => 'cleared_notification_ids_$empId';
@@ -289,12 +291,22 @@ class NotificationCenterService {
     return items;
   }
 
-  static Future<int> getUnreadCount() async {
+  static Future<int> getUnreadCount({bool forceRefresh = false}) async {
+    final now = DateTime.now();
+    if (!forceRefresh &&
+        _lastUnreadFetchAt != null &&
+        now.difference(_lastUnreadFetchAt!) < const Duration(minutes: 3)) {
+      return _cachedUnreadCount;
+    }
     final all = await fetchAllNotifications();
-    return all.where((n) => !n.isSeen).length;
+    _cachedUnreadCount = all.where((n) => !n.isSeen).length;
+    _lastUnreadFetchAt = now;
+    return _cachedUnreadCount;
   }
 
   static Future<void> markAllSeen(List<AppNotification> items) async {
+    _cachedUnreadCount = 0;
+    _lastUnreadFetchAt = DateTime.now();
     if (items.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     final empId = (prefs.getString('emp_id') ?? 'user').trim();

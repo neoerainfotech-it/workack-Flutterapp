@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:http/http.dart' as http;
@@ -202,7 +203,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
           enableContours: false,
           enableClassification: true,
           enableTracking: true,
-          minFaceSize: 0.22,
+          minFaceSize: 0.15,
         ),
       );
 
@@ -228,7 +229,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
         enableAudio: false,
         imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS
             ? ImageFormatGroup.bgra8888
-            : ImageFormatGroup.yuv420,
+            : ImageFormatGroup.nv21,
       );
       _cameraController = controller;
       await controller.initialize();
@@ -281,7 +282,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
       _isProcessingFrame = true;
 
       try {
-        final inputImage = _toInputImage(image, controller.description);
+        final inputImage = _toInputImage(image, controller);
         final detector = _faceDetector;
         if (inputImage == null || detector == null) {
           _isProcessingFrame = false;
@@ -307,47 +308,130 @@ class _FaceScanScreenState extends State<FaceScanScreen>
     });
   }
 
+  static const Map<DeviceOrientation, int> _deviceOrientations = {
+    DeviceOrientation.portraitUp: 0,
+    DeviceOrientation.landscapeLeft: 90,
+    DeviceOrientation.portraitDown: 180,
+    DeviceOrientation.landscapeRight: 270,
+  };
+
   InputImage? _toInputImage(
     CameraImage image,
-    CameraDescription description,
+    CameraController controller,
   ) {
+    final description = controller.description;
     final sensorOrientation = description.sensorOrientation;
-    final InputImageRotation rotation;
-    switch (sensorOrientation) {
-      case 90:
-        rotation = InputImageRotation.rotation90deg;
-        break;
-      case 180:
-        rotation = InputImageRotation.rotation180deg;
-        break;
-      case 270:
-        rotation = InputImageRotation.rotation270deg;
-        break;
-      default:
-        rotation = InputImageRotation.rotation0deg;
-        break;
+    InputImageRotation? rotation;
+
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      var rotationCompensation =
+          _deviceOrientations[controller.value.deviceOrientation];
+      if (rotationCompensation == null) return null;
+      if (description.lensDirection == CameraLensDirection.front) {
+        rotationCompensation =
+            (sensorOrientation + rotationCompensation) % 360;
+      } else {
+        rotationCompensation =
+            (sensorOrientation - rotationCompensation + 360) % 360;
+      }
+      rotation = InputImageRotationValue.fromRawValue(rotationCompensation);
     }
 
-    final WriteBuffer allBytes = WriteBuffer();
-    for (final Plane plane in image.planes) {
-      allBytes.putUint8List(plane.bytes);
+    if (rotation == null) return null;
+
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      if (image.planes.isEmpty) return null;
+      return InputImage.fromBytes(
+        bytes: image.planes.first.bytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: rotation,
+          format: InputImageFormat.bgra8888,
+          bytesPerRow: image.planes.first.bytesPerRow,
+        ),
+      );
     }
-    final bytes = allBytes.done().buffer.asUint8List();
 
-    final format = defaultTargetPlatform == TargetPlatform.iOS
-        ? InputImageFormat.bgra8888
-        : (InputImageFormatValue.fromRawValue(image.format.raw) ??
-            InputImageFormat.nv21);
+    // Android MLKit requires NV21. If CameraController emitted a single-plane NV21
+    // frame, pass it directly; if the device fell back to 3-plane YUV_420_888,
+    // pack Y + interleaved VU into NV21.
+    if (image.planes.length == 1) {
+      return InputImage.fromBytes(
+        bytes: image.planes.first.bytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: rotation,
+          format: InputImageFormat.nv21,
+          bytesPerRow: image.planes.first.bytesPerRow,
+        ),
+      );
+    }
 
-    return InputImage.fromBytes(
-      bytes: bytes,
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: image.planes.first.bytesPerRow,
-      ),
-    );
+    if (image.planes.length >= 3) {
+      final nv21Bytes = _yuv420ToNv21(image);
+      return InputImage.fromBytes(
+        bytes: nv21Bytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: rotation,
+          format: InputImageFormat.nv21,
+          bytesPerRow: image.width,
+        ),
+      );
+    }
+
+    return null;
+  }
+
+  Uint8List _yuv420ToNv21(CameraImage image) {
+    final int width = image.width;
+    final int height = image.height;
+    final int ySize = width * height;
+    final int uvSize = ySize ~/ 2;
+    final Uint8List nv21 = Uint8List(ySize + uvSize);
+
+    final Plane yPlane = image.planes[0];
+    final Plane uPlane = image.planes[1];
+    final Plane vPlane = image.planes[2];
+
+    final Uint8List yBytes = yPlane.bytes;
+    final int yRowStride = yPlane.bytesPerRow;
+    final int yPixelStride = yPlane.bytesPerPixel ?? 1;
+
+    int dstIndex = 0;
+    for (int row = 0; row < height; row++) {
+      final int rowOffset = row * yRowStride;
+      if (yPixelStride == 1 && yRowStride == width) {
+        nv21.setRange(dstIndex, dstIndex + width, yBytes, rowOffset);
+        dstIndex += width;
+      } else {
+        for (int col = 0; col < width; col++) {
+          nv21[dstIndex++] = yBytes[rowOffset + col * yPixelStride];
+        }
+      }
+    }
+
+    final Uint8List uBytes = uPlane.bytes;
+    final Uint8List vBytes = vPlane.bytes;
+    final int uRowStride = uPlane.bytesPerRow;
+    final int vRowStride = vPlane.bytesPerRow;
+    final int uPixelStride = uPlane.bytesPerPixel ?? 1;
+    final int vPixelStride = vPlane.bytesPerPixel ?? 1;
+
+    final int chromaHeight = height ~/ 2;
+    final int chromaWidth = width ~/ 2;
+    for (int row = 0; row < chromaHeight; row++) {
+      final int uRowOffset = row * uRowStride;
+      final int vRowOffset = row * vRowStride;
+      for (int col = 0; col < chromaWidth; col++) {
+        nv21[dstIndex++] = vBytes[vRowOffset + col * vPixelStride];
+        nv21[dstIndex++] = uBytes[uRowOffset + col * uPixelStride];
+      }
+    }
+
+    return nv21;
   }
 
   void _evaluateLivenessFrame(

@@ -722,7 +722,7 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
     _calendarMonth = now.month;
 
     _loadData();
-    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    _refreshTimer = Timer.periodic(const Duration(minutes: 2), (_) {
       if (mounted) _loadData(silent: true);
     });
   }
