@@ -191,32 +191,7 @@ class EmployeeProfileData {
       designation: (json['jobTitle'] ?? json['designation'] ?? json['title'] ?? '').toString(),
       roleName: (json['roleName'] ?? json['role_name'] ?? json['role'] ?? json['jobTitle'] ?? '').toString(),
       joiningDate: (json['joiningDate'] ?? json['joining_date'] ?? json['date_of_joining'] ?? '').toString(),
-<<<<<<< HEAD
-      managerName: (() {
-        final mgrMap = json['manager'] is Map<String, dynamic>
-            ? json['manager'] as Map<String, dynamic>
-            : (json['reportingManager'] is Map<String, dynamic>
-                ? json['reportingManager'] as Map<String, dynamic>
-                : null);
-        return (json['managerName'] ??
-                json['manager_name'] ??
-                json['managerFullName'] ??
-                json['reportingManagerName'] ??
-                json['reporting_manager_name'] ??
-                json['reportingTo'] ??
-                json['reporting_to'] ??
-                mgrMap?['name'] ??
-                mgrMap?['fullName'] ??
-                mgrMap?['full_name'] ??
-                (json['manager'] is String ? json['manager'] : null) ??
-                (json['reportingManager'] is String ? json['reportingManager'] : null) ??
-                '')
-            .toString()
-            .trim();
-      })(),
-=======
       managerName: _extractManagerName(json),
->>>>>>> a9fd207ea44f71875083378cd298b682a7903f8a
       workMode: (json['workMode'] ?? json['work_mode'] ?? '').toString(),
       skills: parsedSkills,
       availableLocations: parsedLocs,
@@ -286,15 +261,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     };
   }
 
-<<<<<<< HEAD
-  Future<void> _fetchProfileData({bool silent = false}) async {
-    if (!silent) {
-      setState(() {
-        _isLoading = true;
-        _errorMsg = null;
-      });
-    }
-=======
   Map<String, dynamic> _unwrapProfilePayload(Map<String, dynamic> decoded) {
     final Map<String, dynamic> root = decoded['data'] is Map<String, dynamic>
         ? decoded['data'] as Map<String, dynamic>
@@ -326,12 +292,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return merged;
   }
 
-  Future<void> _fetchProfileData() async {
-    setState(() {
-      _isLoading = true;
-      _errorMsg = null;
-    });
->>>>>>> a9fd207ea44f71875083378cd298b682a7903f8a
+  Future<void> _fetchProfileData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _errorMsg = null;
+      });
+    }
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -364,31 +331,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (response.statusCode >= 200 &&
           response.statusCode < 300 &&
           decoded is Map<String, dynamic>) {
-<<<<<<< HEAD
-        final Map<String, dynamic> mergedPayload = <String, dynamic>{
-          ...decoded,
-          if (decoded['data'] is Map<String, dynamic>)
-            ...(decoded['data'] as Map<String, dynamic>),
-          if (decoded['profile'] is Map<String, dynamic>)
-            ...(decoded['profile'] as Map<String, dynamic>),
-          if (decoded['user'] is Map<String, dynamic>)
-            ...(decoded['user'] as Map<String, dynamic>),
-          if (decoded['data'] is Map<String, dynamic> &&
-              (decoded['data'] as Map<String, dynamic>)['user']
-                  is Map<String, dynamic>)
-            ...((decoded['data'] as Map<String, dynamic>)['user']
-                as Map<String, dynamic>),
-        };
-
-        if (decoded['success'] != false &&
-=======
         final userPayload = _unwrapProfilePayload(decoded);
 
         if (userPayload.isNotEmpty &&
             decoded['success'] != false &&
->>>>>>> a9fd207ea44f71875083378cd298b682a7903f8a
             decoded['status']?.toString().toLowerCase() != 'error') {
-          var parsed = EmployeeProfileData.fromJson(mergedPayload);
+          var parsed = EmployeeProfileData.fromJson(userPayload);
 
           // Fallback to /employees/profile or /auth/profile if managerName is missing from /auth/me
           if (parsed.managerName.isEmpty || parsed.availableLocations.isEmpty) {
