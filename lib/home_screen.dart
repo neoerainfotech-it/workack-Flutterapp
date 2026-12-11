@@ -278,6 +278,22 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   bool _isCameraRequiredByAdmin = true;
   String _workMode = 'Office';
 
+  bool get _isRemoteWorkMode {
+    final m = _workMode.trim().toLowerCase();
+    return m == 'remote' || m == 'wfh' || m == 'work from home';
+  }
+
+  String get _normalizedBackendWorkMode {
+    final m = _workMode.trim().toLowerCase();
+    if (m == 'remote' || m == 'wfh' || m == 'work from home') {
+      return 'Remote';
+    }
+    if (m == 'field') {
+      return 'Field';
+    }
+    return 'Office';
+  }
+
   String? _readToken(SharedPreferences prefs) {
     final raw = prefs.getString(ApiConstants.tokenKey) ??
         prefs.getString('token') ??
@@ -788,6 +804,10 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
         _isCameraRequiredByAdmin = parsedCamReq;
         _workMode = (parsedToday['workMode'] ??
                 parsedToday['work_mode'] ??
+                parsedToday['assignedWorkMode'] ??
+                parsedToday['assigned_work_mode'] ??
+                rootToday['assignedWorkMode'] ??
+                rootToday['assigned_work_mode'] ??
                 parsedToday['mode'] ??
                 resolvedMode)
             .toString();
@@ -1155,85 +1175,145 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
   // =========================================================================
   Future<void> _verifyLocationAndScan() async {
     setState(() => _isActionLocked = true);
-    _showInlineStatus("Checking location rules...");
+    final bool isRemote = _isRemoteWorkMode;
+    _showInlineStatus(
+      isRemote
+          ? "Remote / WFH mode active. Capturing location..."
+          : "Checking location rules...",
+    );
 
     Position? currentPosition;
 
     try {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
+      if (!serviceEnabled && !isRemote) {
         _showInlineStatus("Please enable high accuracy GPS tracking.");
-        setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+        setState(() {
+          _swipePosition = 0.0;
+          _isActionLocked = false;
+        });
         return;
       }
 
       LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
+        if (permission == LocationPermission.denied && !isRemote) {
           _showInlineStatus("Location context required to confirm presence.");
-          setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+          setState(() {
+            _swipePosition = 0.0;
+            _isActionLocked = false;
+          });
           return;
         }
       }
 
-      if (permission == LocationPermission.deniedForever) {
+      if (permission == LocationPermission.deniedForever && !isRemote) {
         _showInlineStatus("Opening App Settings to grant location rights...");
         await openAppSettings();
-        setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+        setState(() {
+          _swipePosition = 0.0;
+          _isActionLocked = false;
+        });
         return;
       }
 
-      try {
-        currentPosition = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high, 
-          timeLimit: const Duration(seconds: 8),
-        );
-      } catch (timeoutErr) {
-        debugPrint("Satellite lookup latency high, extracting background location vectors...");
-        currentPosition = await Geolocator.getLastKnownPosition();
+      if (serviceEnabled &&
+          (permission == LocationPermission.always ||
+              permission == LocationPermission.whileInUse)) {
+        try {
+          currentPosition = await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: isRemote ? 5 : 8),
+          );
+        } catch (timeoutErr) {
+          debugPrint(
+            "Satellite lookup latency high, extracting background location vectors...",
+          );
+          currentPosition = await Geolocator.getLastKnownPosition();
+        }
       }
 
-      if (currentPosition == null) {
+      if (currentPosition == null && !isRemote) {
         _showInlineStatus("Weak positioning connection. Unlock or restart Maps.");
-        setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+        setState(() {
+          _swipePosition = 0.0;
+          _isActionLocked = false;
+        });
         return;
       }
 
-      if (_officeLat != null && _officeLon != null) {
+      // Office geofence check applies only when not in Remote / WFH mode
+      if (!isRemote &&
+          currentPosition != null &&
+          _officeLat != null &&
+          _officeLon != null) {
         double distanceInMeters = Geolocator.distanceBetween(
-          currentPosition.latitude, currentPosition.longitude, _officeLat!, _officeLon!
+          currentPosition.latitude,
+          currentPosition.longitude,
+          _officeLat!,
+          _officeLon!,
         );
 
-        if (distanceInMeters > 200) { 
+        if (distanceInMeters > 200) {
           int distanceAway = distanceInMeters.round();
-          _showInlineStatus("Out of range! You are $distanceAway meters away from base.");
-          setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+          _showInlineStatus(
+            "Out of range! You are $distanceAway meters away from base.",
+          );
+          setState(() {
+            _swipePosition = 0.0;
+            _isActionLocked = false;
+          });
           return;
         }
       }
 
-      setState(() => _isActionLocked = false); 
+      if (!mounted) return;
+      setState(() => _isActionLocked = false);
 
       if (!_isCameraRequiredByAdmin) {
-        final nowIso = DateTime.now().toIso8601String(); 
+        final nowIso = DateTime.now().toIso8601String();
         setState(() {
           _updateTodayData('workState', WorkState.checkedIn.index);
           _updateTodayData('checkInTime', nowIso);
-          _swipePosition = 0.0; 
+          _swipePosition = 0.0;
         });
-        
-        _showInlineStatus("Checked In Successfully!");
-        await _syncAttendanceWithServer('check_in', nowIso, lat: currentPosition.latitude, lon: currentPosition.longitude);
-      } else {
-        _startFaceScan(position: currentPosition); 
-      }
 
+        _showInlineStatus("Checked In Successfully!");
+        await _syncAttendanceWithServer(
+          'check_in',
+          nowIso,
+          lat: currentPosition?.latitude,
+          lon: currentPosition?.longitude,
+        );
+      } else {
+        _startFaceScan(position: currentPosition);
+      }
     } catch (e) {
       debugPrint("🛑 INTERNAL GEOFENCE CRASH: $e");
+      if (isRemote) {
+        if (!mounted) return;
+        setState(() => _isActionLocked = false);
+        if (!_isCameraRequiredByAdmin) {
+          final nowIso = DateTime.now().toIso8601String();
+          setState(() {
+            _updateTodayData('workState', WorkState.checkedIn.index);
+            _updateTodayData('checkInTime', nowIso);
+            _swipePosition = 0.0;
+          });
+          _showInlineStatus("Checked In Successfully!");
+          await _syncAttendanceWithServer('check_in', nowIso);
+        } else {
+          _startFaceScan(position: currentPosition);
+        }
+        return;
+      }
       _showInlineStatus("GPS connection failed. Please try again.");
       if (mounted) {
-        setState(() { _swipePosition = 0.0; _isActionLocked = false; });
+        setState(() {
+          _swipePosition = 0.0;
+          _isActionLocked = false;
+        });
       }
     }
   }
@@ -1912,7 +1992,24 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
                       ),
                     ),
                     const SizedBox(height: 32),
-                    Text("Dashboard", style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700, color: kTextDark)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          "Dashboard",
+                          style: GoogleFonts.inter(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: kTextDark,
+                          ),
+                        ),
+                        _buildWorkModeSelector(
+                          canSwitch: isViewingToday &&
+                              displayedState == WorkState.initial &&
+                              _cleanValue(currentData['checkInTime']) == null,
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 16),
                     LayoutBuilder(
                       builder: (context, constraints) {
@@ -2286,6 +2383,80 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
     );
   }
 
+  Widget _buildWorkModeSelector({required bool canSwitch}) {
+    final isRemote = _isRemoteWorkMode;
+    if (!canSwitch) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: kPrimaryGreen.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: kPrimaryGreen.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isRemote ? Icons.home_work_outlined : Icons.business_outlined,
+              size: 14,
+              color: kPrimaryGreen,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              isRemote ? 'Remote' : _normalizedBackendWorkMode,
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: kPrimaryGreen,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget optionPill(String label, bool selected, VoidCallback onTap) {
+      return GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? kPrimaryGreen : Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : kTextMuted,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          optionPill('Office', !isRemote, () {
+            if (isRemote) setState(() => _workMode = 'Office');
+          }),
+          optionPill('Remote', isRemote, () {
+            if (!isRemote) setState(() => _workMode = 'Remote');
+          }),
+        ],
+      ),
+    );
+  }
+
   Widget _buildWfhEntryCard() {
     return Container(
       decoration: BoxDecoration(
@@ -2443,6 +2614,7 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
       switch (action) {
         case 'check_in':
           uri = Uri.parse('${ApiConstants.attendance}/check-in');
+          final backendMode = _normalizedBackendWorkMode;
           requestBody = {
             if (lat != null) 'latitude': lat,
             if (lon != null) 'longitude': lon,
@@ -2451,7 +2623,8 @@ class _AttendanceDashboardState extends State<AttendanceDashboard> with WidgetsB
             if (selfieUrl != null && selfieUrl.isNotEmpty)
               'punch_selfie_url': selfieUrl,
             if (faceVerified != null) 'faceVerified': faceVerified,
-            'workMode': _workMode,
+            'work_mode': backendMode,
+            'workMode': backendMode,
           };
           break;
         case 'start_break':
