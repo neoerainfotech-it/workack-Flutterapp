@@ -19,7 +19,7 @@ plugins {
 
 android {
     namespace = "com.workack.attendance"
-    compileSdk = 36
+    compileSdk = 37
 
     ndkVersion = flutter.ndkVersion
 
@@ -74,11 +74,10 @@ android {
         }
     }
 
-    // 24. Keep native `.so` unstripped for MLKit C++ compatibility while compressing them in the APK
+    // Compress native `.so` libraries in the APK and allow normal symbol stripping for small APK size
     packaging {
         jniLibs {
-            useLegacyPackaging = false
-            doNotStrip("**/*.so")
+            useLegacyPackaging = true
         }
     }
 }
